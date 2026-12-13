@@ -7,6 +7,8 @@ import { byDay, streaks } from '../stats';
 import { ordinal, plural } from '../util';
 import { loadMyInvite, possessive } from '../prefs';
 import { useBoard } from './Board';
+import { Icon, type IconName } from '../components/Badge';
+import { Pet, SPECIES, STAGE_AT, type Species, stageFor } from '../components/Pet';
 
 interface Hist {
   league: League;
@@ -21,6 +23,40 @@ interface Award {
   when?: string; // date text when unlocked, if known
   progress?: [number, number];
   needsKey?: boolean;
+  tier?: Tier;
+  icon?: IconName;
+}
+
+type Tier = 'bronze' | 'silver' | 'gold';
+
+/** Tier and icon for each achievement: bronze to start, silver for real effort, gold for the rare ones. */
+function decorate(a: Award): Award {
+  const n = Number(a.title.replace(/[^0-9]/g, ''));
+  const byTitle: Record<string, [Tier, IconName]> = {
+    'Day winner': ['bronze', 'trophy'],
+    'Hat-trick': ['silver', 'trophy'],
+    'Ten days on top': ['gold', 'trophy'],
+    'Week winner': ['silver', 'trophy'],
+    'Back to back': ['gold', 'trophy'],
+    'Month winner': ['gold', 'trophy'],
+    'On the podium': ['bronze', 'medal'],
+    'Four-session day': ['bronze', 'bolt'],
+    'Eight-session day': ['silver', 'bolt'],
+    'Twelve-session day': ['gold', 'bolt'],
+    'Marathon week': ['gold', 'bolt'],
+    '7-day streak': ['bronze', 'flame'],
+    '30-day streak': ['silver', 'flame'],
+    '100-day streak': ['gold', 'flame'],
+    '12-week streak': ['silver', 'calendar'],
+    'Early bird': ['bronze', 'sun'],
+    'Night owl': ['bronze', 'moon'],
+    'Clean month': ['gold', 'shield'],
+    Streaks: ['silver', 'flame'],
+    'Early bird & night owl': ['bronze', 'sun'],
+  };
+  if (a.group === 'Sessions') return { ...a, tier: n >= 3000 ? 'gold' : n >= 1000 ? 'silver' : 'bronze', icon: 'target' };
+  const [tier, icon] = byTitle[a.title] ?? ['bronze', 'medal'];
+  return { ...a, tier, icon: a.needsKey ? 'key' : icon };
 }
 
 const fmtDate = (ms: number) => new Date(ms).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' });
@@ -154,7 +190,7 @@ export function AwardsPage({ ctx }: { ctx: Ctx }) {
       ])
         list.push({ group: 'Habits', title: t, desc: d, done: false, needsKey: true });
     }
-    return list;
+    return list.map(decorate);
   }, [total, milestoneDate, rows.length, m]);
 
   const timeline = useMemo(() => {
@@ -219,6 +255,8 @@ export function AwardsPage({ ctx }: { ctx: Ctx }) {
           <div class="d">achievements</div>
         </div>
       </div>
+      <Buddy unlocked={unlocked} />
+
       {!shared.length && (
         <div class="note" style={{ marginTop: 18 }}>
           Titles are recorded in shared leagues: the main league and any league with an invite link. Your favorites league isn't stored on our
@@ -272,11 +310,15 @@ export function AwardsPage({ ctx }: { ctx: Ctx }) {
             {awards
               .filter((a) => a.group === g)
               .map((a) => (
-                <div class={`award ${a.done ? 'on' : ''}`}>
+                <div class={`award ${a.done ? `on ${a.tier}` : 'off'}`}>
+                  <div class="a-head">
+                    <span class="a-icon">{a.icon && <Icon name={a.icon} />}</span>
+                    <span class="a-tier">{a.done ? a.tier : 'locked'}</span>
+                  </div>
                   <div class="t">{a.title}</div>
                   <div class="d">{a.desc}</div>
                   {a.done ? (
-                    <div class="w">✓ {a.when ?? 'unlocked'}</div>
+                    <div class="w">Unlocked · {a.when ?? 'earlier'}</div>
                   ) : a.needsKey ? (
                     <div class="w">Needs your Focusmate key</div>
                   ) : a.progress ? (
@@ -296,6 +338,54 @@ export function AwardsPage({ ctx }: { ctx: Ctx }) {
           </div>
         </div>
       ))}
+    </div>
+  );
+}
+
+/** The focus buddy: grows one stage at a time as you unlock achievements. Your choice is kept on this device. */
+function Buddy({ unlocked }: { unlocked: number }) {
+  const [species, setSpecies] = useState<Species>(() => (localStorage.getItem('fl.pet') as Species) || 'fox');
+  // Test builds only: ?pet stage preview (fl.petStage) to check every drawing.
+  const forced = import.meta.env.MODE === 'test' ? localStorage.getItem('fl.petStage') : null;
+  const stage = forced != null ? Number(forced) : stageFor(unlocked);
+  const info = SPECIES.find((x) => x.id === species) ?? SPECIES[0];
+  const next = STAGE_AT[stage + 1];
+  const prev = STAGE_AT[stage];
+  const pick = (id: Species) => {
+    localStorage.setItem('fl.pet', id);
+    setSpecies(id);
+  };
+  return (
+    <div class="buddy">
+      <div class="buddy-pet">
+        <Pet species={species} stage={stage} size={160} />
+      </div>
+      <div class="buddy-body">
+        <div class="label">Your focus buddy</div>
+        <div class="buddy-name">
+          {info.stages[stage]} <span class="muted">· level {stage + 1} of {STAGE_AT.length}</span>
+        </div>
+        {next != null ? (
+          <>
+            <div class="bar">
+              <div style={{ width: `${Math.max(0, Math.min(100, Math.round(((unlocked - prev) / (next - prev)) * 100)))}%` }} />
+            </div>
+            <div class="hint">
+              {next - unlocked} more {next - unlocked === 1 ? 'achievement' : 'achievements'} to grow into a {info.stages[stage + 1].toLowerCase()}
+            </div>
+          </>
+        ) : (
+          <div class="hint">Fully grown. A true legend.</div>
+        )}
+        <div class="buddy-pick" role="radiogroup" aria-label="Choose your buddy">
+          {SPECIES.map((x) => (
+            <button role="radio" aria-checked={x.id === species} class={x.id === species ? 'on' : ''} onClick={() => pick(x.id)}>
+              <Pet species={x.id} stage={Math.max(1, stage)} size={52} />
+              <span>{x.name}</span>
+            </button>
+          ))}
+        </div>
+      </div>
     </div>
   );
 }
