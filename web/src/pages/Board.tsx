@@ -22,6 +22,25 @@ function Move({ row }: { row: BoardRow }) {
   return <td class="mv same" title="Same place as this time yesterday">–</td>;
 }
 
+/** Ring around your place: how much of the league you're ahead of. */
+function Ring({ share, label, num, of }: { share: number; label: string; num: string; of: string }) {
+  const r = 64;
+  const c = 2 * Math.PI * r;
+  return (
+    <div class="pc-ring">
+      <svg viewBox="0 0 150 150" aria-hidden="true">
+        <circle class="track" cx="75" cy="75" r={r} fill="none" stroke-width="13" />
+        <circle class="arc" cx="75" cy="75" r={r} fill="none" stroke-width="13" stroke-linecap="round" stroke-dasharray={c} stroke-dashoffset={c * (1 - Math.max(0.02, Math.min(1, share)))} />
+      </svg>
+      <div class="in">
+        <span class="lbl">{label}</span>
+        <span class="num">{num}</span>
+        <span class="of">{of}</span>
+      </div>
+    </div>
+  );
+}
+
 export function useBoard(ctx: Ctx, league: League | undefined, period: Period) {
   const [got, setGot] = useState<{ key: string; board: BoardResponse } | null>(null);
   const [loading, setLoading] = useState(true);
@@ -85,54 +104,61 @@ export function BoardPage({ ctx }: { ctx: Ctx }) {
     <div>
       {/* ---------- where you stand ---------- */}
       {me && me.rank != null ? (
-        <section class={`place-card ${me.rank <= 3 ? `medal m${me.rank}` : ''}`} aria-label="Your place">
-          <div class="pc-top">
-            Your place {word} · <b>{league.title}</b>
-          </div>
-          <div class="pc-main">
-            <div class="pc-rank">{me.rank}</div>
-            <div class="pc-of">
-              out of <b>{ranked.length}</b>
-              <span class="pc-badge">{me.rank === 1 ? 'Leader' : me.rank <= 3 ? 'Podium' : `Top ${Math.max(1, Math.ceil((me.rank / ranked.length) * 100))}%`}</span>
+        <section class={`place-card ${me.rank === 1 ? 'm1' : ''}`} aria-label="Your place">
+          <Ring share={ranked.length > 1 ? (ranked.length - me.rank) / (ranked.length - 1) : 1} label="Place" num={String(me.rank)} of={`of ${ranked.length}`} />
+          <div class="pc-body">
+            <div class="pc-top">
+              {period === 'all' ? 'All time' : PERIOD_TAB[period] === 'Today' ? 'Today' : `This ${period}`} · <b>{league.title}</b>
             </div>
-          </div>
-          <div class="pc-stats">
-            <div>
-              <span class="k">{period === 'all' ? 'Sessions in total' : `Sessions ${word}`}</span>
-              <span class="v">{me.value.toLocaleString()}</span>
-            </div>
-            {move !== 0 ? (
-              <div>
-                <span class="k">Since yesterday</span>
-                <span class={`v ${move > 0 ? 'up' : 'down'}`}>{move > 0 ? `▲ ${move}` : `▼ ${-move}`}</span>
-              </div>
-            ) : period !== 'today' && me.today != null ? (
-              <div>
-                <span class="k">Today</span>
-                <span class="v">{me.today ? `+${me.today}` : '0'}</span>
-              </div>
-            ) : null}
-            {above && (
-              <div>
-                <span class="k">To pass {shortName(above.name)}</span>
-                <span class="v hot">{(above.value - me.value + 1).toLocaleString()} more</span>
-              </div>
+            {above ? (
+              <p class="pc-head">
+                {(above.value - me.value + 1).toLocaleString()} more to pass {shortName(above.name)}
+              </p>
+            ) : (
+              <p class="pc-head">You're in first place</p>
             )}
+            <p class="pc-sub">
+              {above
+                ? ranked.length > 1
+                  ? `Ahead of ${Math.round(((ranked.length - me.rank) / ranked.length) * 100)}% of the league`
+                  : ''
+                : ranked[1]
+                  ? `${(me.value - ranked[1].value).toLocaleString()} ahead of ${shortName(ranked[1].name)}`
+                  : 'Nobody else yet'}
+            </p>
+            <div class="pc-stats">
+              <div>
+                <span class="k">{period === 'all' ? 'Sessions in total' : `Sessions ${word}`}</span>
+                <span class="v">{me.value.toLocaleString()}</span>
+              </div>
+              {period !== 'today' && me.today != null && (
+                <div>
+                  <span class="k">Today</span>
+                  <span class="v">{me.today ? `+${me.today}` : '0'}</span>
+                </div>
+              )}
+              {move !== 0 && (
+                <div>
+                  <span class="k">Since yesterday</span>
+                  <span class={`v ${move > 0 ? 'up' : 'down'}`}>{move > 0 ? `▲ ${move}` : `▼ ${-move}`}</span>
+                </div>
+              )}
+            </div>
           </div>
-          {!above && (
-            <div class="pc-lead">You're first. {ranked[1] ? `${(me.value - ranked[1].value).toLocaleString()} ahead of ${shortName(ranked[1].name)}.` : ''}</div>
-          )}
         </section>
       ) : me ? (
         <section class="place-card waiting" aria-label="Your place">
-          <div class="pc-top">
-            Your place {word} · <b>{league.title}</b>
+          <Ring share={0} label="Place" num="–" of={`of ${ranked.length}`} />
+          <div class="pc-body">
+            <div class="pc-top">
+              {period === 'all' ? 'All time' : period === 'today' ? 'Today' : `This ${period}`} · <b>{league.title}</b>
+            </div>
+            <p class="pc-none">Not on the table yet</p>
+            <p class="pc-sub" style={{ margin: 0 }}>
+              Complete a session to get on {period === 'today' ? "today's" : period === 'all' ? 'the' : `${word}'s`} table.
+              {leader ? ` ${shortName(leader.name)} leads with ${plural(leader.value, 'session')}.` : ''}
+            </p>
           </div>
-          <div class="pc-none">Not on the table yet</div>
-          <p class="pc-lead">
-            Complete a session to get on {period === 'today' ? "today's" : period === 'all' ? 'the' : `${word}'s`} table.
-            {leader ? ` ${shortName(leader.name)} leads with ${plural(leader.value, 'session')}.` : ''}
-          </p>
         </section>
       ) : (
         <section class="hero">

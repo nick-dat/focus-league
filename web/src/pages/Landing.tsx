@@ -1,3 +1,4 @@
+import { ThemeButton } from '../theme';
 import { useEffect, useState } from 'preact/hooks';
 import type { LeagueInfo } from '../../../shared/types';
 import { api } from '../api';
@@ -107,6 +108,9 @@ export function Landing({ ctx, notice, onReady }: { ctx: Ctx; notice: string | n
           <i />
           <span>Focus League</span>
         </a>
+        <div style={{ marginLeft: 'auto' }}>
+          <ThemeButton />
+        </div>
       </header>
       <div class="landing">
         {notice && <div class="err">{notice}</div>}

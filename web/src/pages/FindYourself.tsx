@@ -1,3 +1,4 @@
+import { ThemeButton } from '../theme';
 import { useEffect, useMemo, useState } from 'preact/hooks';
 import type { BoardRow, LeagueInfo } from '../../../shared/types';
 import { api } from '../api';
@@ -79,6 +80,9 @@ export function FindYourself({ ctx, league }: { ctx: Ctx; league: Joined }) {
           <i />
           <span>Focus League</span>
         </a>
+        <div style={{ marginLeft: 'auto' }}>
+          <ThemeButton />
+        </div>
       </header>
       <div class="landing">
         <div class="label">You're invited to {possessive(league.info.ownerName)} league</div>

@@ -1,6 +1,7 @@
 import { render } from 'preact';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'preact/hooks';
 import './styles.css';
+import { ThemeButton } from './theme';
 import { ApiError, api } from './api';
 import { hideTip } from './components/charts';
 import * as data from './data';
@@ -495,6 +496,7 @@ function Frame({
           </nav>
         )}
         {member?.user.photoUrl ? <img class="avatar" src={member.user.photoUrl} alt="" referrerpolicy="no-referrer" /> : null}
+        <ThemeButton />
       </header>
       {['privacy', 'verify', 'contact', 'usage'].includes(route) && (
         <button class="back" onClick={goBack}>
