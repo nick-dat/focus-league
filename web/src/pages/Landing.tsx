@@ -108,6 +108,11 @@ export function Landing({ ctx, notice, onReady }: { ctx: Ctx; notice: string | n
       </header>
       <div class="landing">
         {notice && <div class="err">{notice}</div>}
+        {ctx.owner && (
+          <div class="note">
+            You're signed in as the site owner. <a href="#/usage">Open the owner page</a> (usage stats and inbox).
+          </div>
+        )}
         <div class="label">Free · no sign-up · made by a volunteer</div>
         <h1 class="display">Race your Focusmate friends.</h1>
         <p class="lede">

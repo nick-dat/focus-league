@@ -363,6 +363,8 @@ function App() {
   if (route === 'privacy') return <Frame ctx={null} route={route} page={<PrivacyPage />} />;
   if (route === 'verify') return <Frame ctx={null} route={route} page={<VerifyPage />} />;
   if (route === 'contact') return <Frame ctx={null} route={route} page={<ContactPage ctx={ctx} />} />;
+  // The owner area works from anywhere, even before you pick yourself or add a key.
+  if (route === 'usage' && owner && phase !== 'ready') return <Frame ctx={null} route={route} page={<UsagePage />} />;
   if (phase === 'landing') return <Landing notice={notice} ctx={ctx} onReady={() => setPhase('ready')} />;
   if (phase === 'importing')
     return (
@@ -425,6 +427,7 @@ function Frame({ ctx, route, page }: { ctx: Ctx | null; route: string; page: pre
             {(member || ctx.guest?.personId) && link('awards', 'Achievements')}
             {member && ctx.prefs.goalEnabled && link('goal', 'Goal')}
             {link('settings', 'Settings')}
+            {ctx.owner && link('usage', 'Owner')}
           </nav>
         )}
         {member?.user.photoUrl ? <img class="avatar" src={member.user.photoUrl} alt="" referrerpolicy="no-referrer" /> : null}
