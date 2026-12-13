@@ -1,0 +1,29 @@
+{
+  "name": "focus-league",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "scripts": {
+    "build": "vite build && node scripts/check-dist.mjs",
+    "dev": "vite build && wrangler dev",
+    "deploy": "vite build && node scripts/check-dist.mjs && wrangler deploy",
+    "db:local": "wrangler d1 migrations apply focus_league --local",
+    "db:remote": "wrangler d1 migrations apply focus_league --remote",
+    "typecheck": "tsc --noEmit -p tsconfig.json",
+    "owner-link": "node scripts/owner-link.mjs",
+    "build:test": "vite build --mode test"
+  },
+  "dependencies": {
+    "@fontsource-variable/archivo": "^5.3.1",
+    "@fontsource-variable/jetbrains-mono": "^5.3.1",
+    "hono": "^5.0.2",
+    "preact": "^11.3.0"
+  },
+  "devDependencies": {
+    "@cloudflare/workers-types": "^5.20261210.1",
+    "@preact/preset-vite": "^2.10.6",
+    "typescript": "^7.0.2",
+    "vite": "^8.4.2",
+    "wrangler": "^4.173.1"
+  }
+}

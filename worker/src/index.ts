@@ -1,0 +1,507 @@
+// Focus League API (v3). The server never receives anyone's Focusmate key or sessions: browsers talk to
+// Focusmate directly. This API only ranks PUBLIC counts, holds opt-in invite links, counts anonymous usage,
+// and serves the site owner's own miss-watch.
+import { Context, Hono, Next } from 'hono';
+import { bodyLimit } from 'hono/body-limit';
+import { deleteCookie, getCookie, setCookie } from 'hono/cookie';
+import type { HistoryRow, LeagueInfo, OwnerStats, Period, WatchRow } from '../../shared/types';
+import { randomToken, sha256 } from './crypto';
+import { Env, MIN, getMeta } from './env';
+import { getBoard, peekBoard } from './leaderboard';
+import { ownerId, syncOwnerFavorites, watchOwner } from './owner';
+import { maintain, refreshPeople } from './people';
+import { recordResults } from './results';
+
+type C = Context<{ Bindings: Env }>;
+const app = new Hono<{ Bindings: Env }>();
+
+const OWNER_COOKIE = '__Host-flo';
+const YEAR = 365 * 1440 * MIN;
+const ID_RE = /^[A-Za-z0-9-]{6,64}$/;
+const MAX_IDS = 400;
+const PERIODS: Period[] = ['today', 'week', 'month', 'all'];
+const ownerCookieOpts = { httpOnly: true, secure: true, sameSite: 'Strict' as const, path: '/', maxAge: 365 * 86400 };
+
+// ---------- global middleware ----------
+
+app.use('/api/*', async (c, next) => {
+  c.header('Cache-Control', 'no-store');
+  c.header('X-Content-Type-Options', 'nosniff');
+  c.header('Referrer-Policy', 'no-referrer');
+  c.header('X-Frame-Options', 'DENY');
+  c.header('Strict-Transport-Security', 'max-age=63072000; includeSubDomains; preload');
+  c.header('Content-Security-Policy', "default-src 'none'; frame-ancestors 'none'");
+  c.header('Cross-Origin-Resource-Policy', 'same-origin');
+  // CSRF: state-changing requests must come from this site (browsers always send Origin on cross-site POSTs).
+  const m = c.req.method;
+  if (m !== 'GET' && m !== 'HEAD' && m !== 'OPTIONS') {
+    const origin = c.req.header('origin');
+    const site = c.req.header('sec-fetch-site');
+    const self = new URL(c.req.url).origin;
+    if ((origin && origin !== self) || (site && site !== 'same-origin' && site !== 'none')) {
+      return c.json({ error: 'forbidden' }, 403);
+    }
+    // Only JSON bodies: a cross-site form can't send this content type without a CORS preflight.
+    if (!(c.req.header('content-type') || '').startsWith('application/json')) return c.json({ error: 'bad_request' }, 415);
+  }
+  await next();
+});
+
+app.use('/api/*', bodyLimit({ maxSize: 24 * 1024, onError: (c) => c.json({ error: 'too_large' }, 413) }));
+
+function ip(c: C): string {
+  const raw = c.req.header('cf-connecting-ip') || 'local';
+  if (!raw.includes(':')) return raw;
+  // One IPv6 /64 is one client; otherwise a single host could rotate addresses past the limits.
+  const [head, tail = ''] = raw.toLowerCase().split('::');
+  const h = head ? head.split(':') : [];
+  const t = tail ? tail.split(':') : [];
+  const full = raw.includes('::') ? [...h, ...Array(Math.max(0, 8 - h.length - t.length)).fill('0'), ...t] : h;
+  return full.slice(0, 4).map((x) => x.padStart(4, '0')).join(':') + '::/64';
+}
+
+/** Random salt replaced every UTC day (stored in meta, old one overwritten): hashes made with it can't be linked across days. */
+async function dailySalt(env: Env): Promise<string> {
+  const day = new Date().toISOString().slice(0, 10);
+  const raw = await getMeta(env, 'salt');
+  const cur = raw ? (JSON.parse(raw) as { day: string; s: string }) : null;
+  if (cur && cur.day === day) return cur.s;
+  const next = { day, s: randomToken(32) };
+  await env.DB.batch([
+    env.DB.prepare('INSERT INTO meta (k, v) VALUES (?, ?) ON CONFLICT(k) DO UPDATE SET v = excluded.v').bind('salt', JSON.stringify(next)),
+    env.DB.prepare('DELETE FROM usage_seen WHERE day != ?').bind(day),
+  ]);
+  return next.s;
+}
+
+const clientHash = async (c: C, purpose: string) =>
+  (await sha256(`${purpose}|${await dailySalt(c.env)}|${ip(c)}|${c.req.header('user-agent') ?? ''}`)).slice(0, 32);
+
+const rateLimit = (binding: 'RL_AUTH' | 'RL_GUEST' | 'RL_MEMBER' | 'RL_PING') => async (c: C, next: Next) => {
+  const rl = c.env[binding];
+  if (rl) {
+    const { success } = await rl.limit({ key: `${binding}:${ip(c)}` });
+    if (!success) return c.json({ error: 'Too many requests. Wait a minute and try again.' }, 429);
+  }
+  await next();
+};
+
+async function body<T>(c: C): Promise<Partial<T>> {
+  try {
+    const b = await c.req.json();
+    return b && typeof b === 'object' && !Array.isArray(b) ? (b as Partial<T>) : {};
+  } catch {
+    return {};
+  }
+}
+
+function cleanIds(v: unknown): string[] | null {
+  if (!Array.isArray(v) || v.length === 0 || v.length > MAX_IDS) return null;
+  const out = new Set<string>();
+  for (const x of v) {
+    if (typeof x !== 'string' || !ID_RE.test(x)) return null;
+    out.add(x);
+  }
+  return [...out];
+}
+
+function validTz(tz: unknown): tz is string {
+  if (typeof tz !== 'string' || tz.length > 64) return false;
+  try {
+    new Intl.DateTimeFormat('en-US', { timeZone: tz });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+const cleanName = (v: unknown) => (typeof v === 'string' ? v.replace(/[\u0000-\u001f]/g, '').trim().slice(0, 80) : '');
+
+// ---------- owner session ----------
+
+async function isOwner(c: C): Promise<boolean> {
+  const tok = getCookie(c, OWNER_COOKIE);
+  if (!tok || tok.length > 100) return false;
+  const hash = await sha256(tok);
+  const now = Date.now();
+  // Fixed one-year lifetime (no silent renewal): a stolen cookie can't live forever.
+  const row = await c.env.DB.prepare(`SELECT 1 AS ok FROM owner_tokens WHERE token_hash = ? AND kind = 'session' AND expires_at > ?`)
+    .bind(hash, now)
+    .first<{ ok: number }>();
+  return !!row;
+}
+
+const ownerOnly = async (c: C, next: Next) => {
+  if (!(await isOwner(c))) return c.json({ error: 'owner_only' }, 403);
+  await next();
+};
+
+// ---------- board ----------
+
+/** Admit unknown ids into tracking, within per-client and global limits. */
+async function admit(c: C, ids: string[], now: number) {
+  const json = JSON.stringify(ids);
+  const unknown = (
+    await c.env.DB.prepare(`SELECT value AS id FROM json_each(?) WHERE value NOT IN (SELECT id FROM people)`).bind(json).all<{ id: string }>()
+  ).results.map((r) => r.id);
+  if (!unknown.length) return;
+  const k = `${Math.floor(now / (60 * MIN))}|${await clientHash(c, 'admit')}`;
+  const used = (await c.env.DB.prepare('SELECT n FROM admit_log WHERE k = ?').bind(k).first<{ n: number }>())?.n ?? 0;
+  if (used >= 400) return;
+  const counts = await c.env.DB.prepare(
+    `SELECT SUM(status = 'new') AS new_n, SUM(status = 'ok') AS ok_n FROM people WHERE status IN ('new','ok')`,
+  ).first<{ new_n: number | null; ok_n: number | null }>();
+  const allow = Math.min(unknown.length, 400 - used, 3000 - (counts?.new_n ?? 0), 20000 - (counts?.new_n ?? 0) - (counts?.ok_n ?? 0));
+  if (allow <= 0) return;
+  const take = JSON.stringify(unknown.slice(0, allow));
+  await c.env.DB.batch([
+    // Times get random jitter, so rows added by one request can't be grouped back into someone's list.
+    c.env.DB.prepare(
+      `INSERT OR IGNORE INTO people (id, name, total, checked_at, first_seen, bucket, last_requested, changed_at, status)
+       SELECT value, '', NULL, 0, ?2 - abs(random()) % ?3, abs(random()) % 60, ?2 - abs(random()) % ?3, 0, 'new' FROM json_each(?1)`,
+    ).bind(take, now, 10 * MIN),
+    c.env.DB.prepare('INSERT INTO admit_log (k, n) VALUES (?, ?) ON CONFLICT(k) DO UPDATE SET n = n + excluded.n').bind(k, allow),
+  ]);
+}
+
+app.post('/api/board', rateLimit('RL_GUEST'), async (c) => {
+  const b = await body<{ ids: unknown; period: unknown; tz: unknown; weekStart: unknown }>(c);
+  const ids = cleanIds(b.ids);
+  const period = PERIODS.includes(b.period as Period) ? (b.period as Period) : null;
+  const weekStart = [0, 1, 6].includes(b.weekStart as number) ? (b.weekStart as number) : 1;
+  if (!ids || !period || !validTz(b.tz)) return c.json({ error: 'bad_request' }, 400);
+  const now = Date.now();
+  const key = `${await sha256([...ids].sort().join(','))}|${period}|${b.tz}|${weekStart}`;
+  const hit = peekBoard(key);
+  if (hit) return c.json(hit); // served from memory: no database work at all
+  await admit(c, ids, now);
+  // Keep these people "hot" (refreshed right after each 5-minute mark). Written at most every 10 minutes,
+  // with random jitter so the rows of one request can't be grouped back together.
+  await c.env.DB.prepare(
+    `UPDATE people SET last_requested = ?2 - abs(random()) % ?3 WHERE id IN (SELECT value FROM json_each(?1)) AND last_requested < ?2 - ?4 AND status != 'missing'`,
+  )
+    .bind(JSON.stringify(ids), now, 2 * MIN, 10 * MIN)
+    .run();
+  return c.json(await getBoard(c.env, { ids, tz: b.tz, weekStart, period }, key));
+});
+
+// ---------- the public league (the site owner's favorites): anyone can find themselves on it ----------
+
+app.get('/api/public', rateLimit('RL_GUEST'), async (c) => {
+  const row = await c.env.DB.prepare('SELECT owner_id, owner_name, ids FROM invites WHERE is_public = 1 LIMIT 1').first<{
+    owner_id: string;
+    owner_name: string;
+    ids: string;
+  }>();
+  if (!row) return c.json({ error: 'not_found' }, 404);
+  const info: LeagueInfo = { ownerId: row.owner_id, ownerName: row.owner_name, ids: JSON.parse(row.ids) };
+  return c.json(info);
+});
+
+/** One person's recorded titles/podiums in a shared league, plus their milestone dates. Public data only. */
+app.post('/api/history', rateLimit('RL_GUEST'), async (c) => {
+  const b = await body<{ league: unknown; id: unknown }>(c);
+  if (typeof b.id !== 'string' || !ID_RE.test(b.id) || typeof b.league !== 'string' || b.league.length > 64) return c.json({ error: 'bad_request' }, 400);
+  const league =
+    b.league === 'public'
+      ? (await c.env.DB.prepare('SELECT code_hash FROM invites WHERE is_public = 1 LIMIT 1').first<{ code_hash: string }>())?.code_hash
+      : (await c.env.DB.prepare('SELECT code_hash FROM invites WHERE code_hash = ?').bind(await sha256(b.league)).first<{ code_hash: string }>())?.code_hash;
+  const results = league
+    ? (
+        await c.env.DB.prepare('SELECT period, pkey, place, value, field FROM results WHERE person_id = ? AND league = ? ORDER BY pkey DESC LIMIT 400')
+          .bind(b.id, league)
+          .all<HistoryRow>()
+      ).results
+    : [];
+  const milestones = (await c.env.DB.prepare('SELECT n, ts FROM milestones WHERE person_id = ? ORDER BY n').bind(b.id).all<{ n: number; ts: number }>()).results;
+  return c.json({ results, milestones });
+});
+
+// ---------- invites (opt-in, the only stored person→list link) ----------
+
+app.post('/api/league', rateLimit('RL_GUEST'), async (c) => {
+  const { code } = await body<{ code: unknown }>(c);
+  if (typeof code !== 'string' || code.length < 10 || code.length > 64) return c.json({ error: 'invalid_link' }, 404);
+  const row = await c.env.DB.prepare('SELECT owner_id, owner_name, ids FROM invites WHERE code_hash = ?')
+    .bind(await sha256(code))
+    .first<{ owner_id: string; owner_name: string; ids: string }>();
+  if (!row) return c.json({ error: 'invalid_link' }, 404);
+  await c.env.DB.prepare('UPDATE invites SET last_used = ?1 WHERE code_hash = ?2 AND last_used < ?1 - ?3')
+    .bind(Date.now(), await sha256(code), 1440 * MIN)
+    .run();
+  const info: LeagueInfo = { ownerId: row.owner_id, ownerName: row.owner_name, ids: JSON.parse(row.ids) };
+  return c.json(info);
+});
+
+app.post('/api/invite', rateLimit('RL_AUTH'), async (c) => {
+  const b = await body<{ ownerId: unknown; ownerName: unknown; ids: unknown; tz: unknown; weekStart: unknown }>(c);
+  const ids = cleanIds(b.ids);
+  const ownerName = cleanName(b.ownerName);
+  const tz = validTz(b.tz) ? b.tz : 'UTC';
+  const weekStart = [0, 1, 6].includes(b.weekStart as number) ? (b.weekStart as number) : 1;
+  if (!ids || typeof b.ownerId !== 'string' || !ID_RE.test(b.ownerId) || !ownerName || !ids.includes(b.ownerId))
+    return c.json({ error: 'bad_request' }, 400);
+  const now = Date.now();
+  // At most 5 new links per client per day, 1000 in total.
+  const k = `inv|${new Date(now).toISOString().slice(0, 10)}|${await clientHash(c, 'invite')}`;
+  const used = (await c.env.DB.prepare('SELECT n FROM admit_log WHERE k = ?').bind(k).first<{ n: number }>())?.n ?? 0;
+  if (used >= 5) return c.json({ error: 'Too many new links today. Try again tomorrow.' }, 429);
+  const count = await c.env.DB.prepare('SELECT COUNT(*) AS n FROM invites').first<{ n: number }>();
+  if ((count?.n ?? 0) >= 1000) return c.json({ error: 'Invite links are full right now. Try again later.' }, 503);
+  // Show the creator's public Focusmate name when we know it, not whatever was typed.
+  const known = await c.env.DB.prepare(`SELECT name FROM people WHERE id = ? AND name != ''`).bind(b.ownerId).first<{ name: string }>();
+  const code = randomToken(18);
+  // The site owner's own link is kept in step with their favorites by the server; anyone else gets a manage
+  // token that only their device holds.
+  const owner = (await isOwner(c)) && b.ownerId === (await getMeta(c.env, 'owner_id'));
+  const manage = owner ? null : randomToken(24);
+  const stmts = [];
+  if (owner) stmts.push(c.env.DB.prepare(`DELETE FROM invites WHERE owner_id = ? AND manage_hash = '-'`).bind(b.ownerId));
+  stmts.push(
+    c.env.DB.prepare(
+      `INSERT INTO invites (code_hash, manage_hash, owner_id, owner_name, ids, created_at, updated_at, last_used, tz, week_start, is_public)
+     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?6, ?8, ?9, ?10)`,
+    ).bind(await sha256(code), manage ? await sha256(manage) : '-', b.ownerId, known?.name ?? ownerName, JSON.stringify(ids), now, now, tz, weekStart, owner ? 1 : 0),
+  );
+  stmts.push(c.env.DB.prepare('INSERT INTO admit_log (k, n) VALUES (?, 1) ON CONFLICT(k) DO UPDATE SET n = n + 1').bind(k));
+  await c.env.DB.batch(stmts);
+  return c.json({ code, manage });
+});
+
+app.put('/api/invite', rateLimit('RL_MEMBER'), async (c) => {
+  const b = await body<{ manage: unknown; ownerName: unknown; ids: unknown }>(c);
+  const ids = cleanIds(b.ids);
+  const ownerName = cleanName(b.ownerName);
+  if (!ids || !ownerName || typeof b.manage !== 'string' || b.manage.length > 64) return c.json({ error: 'bad_request' }, 400);
+  const r = await c.env.DB.prepare(
+    `UPDATE invites SET ids = ?1, owner_name = COALESCE((SELECT name FROM people WHERE id = invites.owner_id AND name != ''), ?2), updated_at = ?3
+     WHERE manage_hash = ?4 AND json_array_length(?1) > 0 AND EXISTS (SELECT 1 FROM json_each(?1) WHERE value = invites.owner_id)`,
+  )
+    .bind(JSON.stringify(ids), ownerName, Date.now(), await sha256(b.manage))
+    .run();
+  return r.meta.changes ? c.json({ ok: true }) : c.json({ error: 'invalid_link' }, 404);
+});
+
+app.delete('/api/invite', rateLimit('RL_AUTH'), async (c) => {
+  const b = await body<{ manage: unknown }>(c);
+  if (typeof b.manage === 'string' && b.manage.length <= 64) {
+    await c.env.DB.prepare('DELETE FROM invites WHERE manage_hash = ?').bind(await sha256(b.manage)).run();
+    return c.json({ ok: true });
+  }
+  if (await isOwner(c)) {
+    await c.env.DB.prepare(`DELETE FROM invites WHERE manage_hash = '-'`).run();
+    return c.json({ ok: true });
+  }
+  return c.json({ error: 'bad_request' }, 400);
+});
+
+// ---------- anonymous usage ----------
+
+const PING = ['visit', 'connect', 'guest', 'invite', 'pick'] as const;
+
+app.post('/api/ping', rateLimit('RL_PING'), async (c) => {
+  const b = await body<{ e: unknown; id: unknown }>(c);
+  const e = PING.find((x) => x === b.e);
+  if (!e) return c.json({ error: 'bad_request' }, 400);
+  const db = c.env.DB;
+  const day = new Date().toISOString().slice(0, 10);
+  // Daily uniques only: hash(daily salt + ip + browser). The salt is replaced every day and the day's hashes
+  // are deleted, so nobody can be followed from one day to the next. Repeat pings write nothing.
+  const h = await clientHash(c, 'ping');
+  const seen = await db.prepare('INSERT OR IGNORE INTO usage_seen (day, metric, h) VALUES (?, ?, ?)').bind(day, e, h).run();
+  if (!seen.meta.changes) return c.json({ ok: true });
+  const stmts = [db.prepare('INSERT INTO usage_daily (day, metric, n) VALUES (?, ?, 1) ON CONFLICT(day, metric) DO UPDATE SET n = n + 1').bind(day, e + '_u')];
+  if (e === 'pick' && typeof b.id === 'string' && ID_RE.test(b.id))
+    stmts.push(
+      db.prepare(
+        `INSERT INTO guest_picks (day, person_id, n) SELECT ?1, ?2, 1 WHERE EXISTS (SELECT 1 FROM people WHERE id = ?2 AND status = 'ok')
+         ON CONFLICT(day, person_id) DO UPDATE SET n = n + 1`,
+      ).bind(day, b.id),
+    );
+  await db.batch(stmts);
+  return c.json({ ok: true });
+});
+
+// ---------- contact (read only by the site owner) ----------
+
+app.post('/api/contact', rateLimit('RL_AUTH'), async (c) => {
+  const b = await body<{ kind: unknown; body: unknown; replyTo: unknown; personId: unknown }>(c);
+  const kind = ['idea', 'remove', 'other'].includes(b.kind as string) ? (b.kind as string) : null;
+  const text = typeof b.body === 'string' ? b.body.replace(/[\u0000-\u0008\u000b-\u001f]/g, '').trim().slice(0, 2000) : '';
+  const reply = typeof b.replyTo === 'string' ? b.replyTo.replace(/[\u0000-\u001f]/g, '').trim().slice(0, 200) : '';
+  const person = typeof b.personId === 'string' && ID_RE.test(b.personId) ? b.personId : null;
+  if (!kind || (!text && kind !== 'remove')) return c.json({ error: 'bad_request' }, 400);
+  const n = await c.env.DB.prepare('SELECT COUNT(*) AS n FROM messages').first<{ n: number }>();
+  if ((n?.n ?? 0) >= 2000) return c.json({ error: 'The inbox is full right now. Please try again later.' }, 503);
+  await c.env.DB.prepare('INSERT INTO messages (kind, body, reply_to, person_id, created_at) VALUES (?, ?, ?, ?, ?)')
+    .bind(kind, text, reply || null, person, Date.now())
+    .run();
+  return c.json({ ok: true });
+});
+
+// ---------- site owner ----------
+
+app.post('/api/owner/claim', rateLimit('RL_AUTH'), async (c) => {
+  const { token } = await body<{ token: unknown }>(c);
+  if (typeof token !== 'string' || token.length > 100) return c.json({ error: 'invalid_link' }, 400);
+  // Single use: the DELETE either removes the link or finds nothing.
+  const row = await c.env.DB.prepare(`DELETE FROM owner_tokens WHERE token_hash = ? AND kind = 'link' AND expires_at > ? RETURNING token_hash`)
+    .bind(await sha256(token), Date.now())
+    .first();
+  if (!row) return c.json({ error: 'invalid_link' }, 400);
+  const session = randomToken();
+  await c.env.DB.prepare(`INSERT INTO owner_tokens (token_hash, kind, expires_at) VALUES (?, 'session', ?)`)
+    .bind(await sha256(session), Date.now() + YEAR)
+    .run();
+  setCookie(c, OWNER_COOKIE, session, ownerCookieOpts);
+  return c.json({ ok: true });
+});
+
+app.get('/api/owner', async (c) => {
+  if (!(await isOwner(c))) return c.json({ owner: false });
+  const id = await getMeta(c.env, 'owner_id');
+  const inv = await c.env.DB.prepare(`SELECT COUNT(*) AS n FROM invites WHERE manage_hash = '-'`).first<{ n: number }>();
+  return c.json({ owner: true, id, invite: (inv?.n ?? 0) > 0 });
+});
+
+app.post('/api/owner/logout', async (c) => {
+  // Signs the owner out everywhere (all owner sessions).
+  if (await isOwner(c)) await c.env.DB.prepare(`DELETE FROM owner_tokens WHERE kind = 'session'`).run();
+  deleteCookie(c, OWNER_COOKIE, { path: '/', secure: true });
+  return c.json({ ok: true });
+});
+
+app.get('/api/owner/watch', ownerOnly, async (c) => {
+  const rows = (
+    await c.env.DB.prepare(`SELECT session_id, start_ms, duration_min, requested_ms, partner_id, state FROM owner_watch WHERE state != 'pending' ORDER BY start_ms`).all<{
+      session_id: string;
+      start_ms: number;
+      duration_min: number;
+      requested_ms: number | null;
+      partner_id: string | null;
+      state: WatchRow['state'];
+    }>()
+  ).results;
+  const out: WatchRow[] = rows.map((r) => ({
+    id: r.session_id,
+    start: r.start_ms,
+    duration: r.duration_min,
+    requested: r.requested_ms,
+    partner: r.partner_id,
+    state: r.state,
+  }));
+  return c.json({ rows: out });
+});
+
+app.post('/api/owner/watch', ownerOnly, async (c) => {
+  const b = await body<{ id: unknown; state: unknown }>(c);
+  if (typeof b.id !== 'string' || b.id.length > 80 || (b.state !== 'missed' && b.state !== 'cancelled')) return c.json({ error: 'bad_request' }, 400);
+  await c.env.DB.prepare(`UPDATE owner_watch SET state = ? WHERE session_id = ? AND state = 'unsure'`).bind(b.state, b.id).run();
+  return c.json({ ok: true });
+});
+
+app.get('/api/owner/stats', ownerOnly, async (c) => {
+  const since = new Date(Date.now() - 30 * 1440 * MIN).toISOString().slice(0, 10);
+  const daily = (
+    await c.env.DB.prepare('SELECT day, metric, n FROM usage_daily WHERE day >= ? ORDER BY day DESC').bind(since).all<{ day: string; metric: string; n: number }>()
+  ).results;
+  const byDay = new Map<string, Record<string, number>>();
+  for (const r of daily) {
+    if (!byDay.has(r.day)) byDay.set(r.day, {});
+    byDay.get(r.day)![r.metric] = r.n;
+  }
+  const picks = (
+    await c.env.DB.prepare(
+      `SELECT g.person_id AS id, COALESCE(p.name, '') AS name, SUM(g.n) AS n FROM guest_picks g LEFT JOIN people p ON p.id = g.person_id
+       WHERE g.day >= ? GROUP BY g.person_id ORDER BY n DESC LIMIT 50`,
+    )
+      .bind(since)
+      .all<{ id: string; name: string; n: number }>()
+  ).results;
+  const tracked = await c.env.DB.prepare(`SELECT COUNT(*) AS n FROM people WHERE status = 'ok'`).first<{ n: number }>();
+  const invites = await c.env.DB.prepare('SELECT COUNT(*) AS n FROM invites').first<{ n: number }>();
+  const out: OwnerStats = {
+    days: [...byDay].map(([day, metrics]) => ({ day, metrics })),
+    picks,
+    tracked: tracked?.n ?? 0,
+    invites: invites?.n ?? 0,
+  };
+  return c.json(out);
+});
+
+app.get('/api/owner/messages', ownerOnly, async (c) => {
+  const rows = (
+    await c.env.DB.prepare(
+      `SELECT m.id, m.kind, m.body, m.reply_to, m.person_id, m.created_at, p.name, (h.person_id IS NOT NULL) AS hidden
+       FROM messages m LEFT JOIN people p ON p.id = m.person_id LEFT JOIN hidden h ON h.person_id = m.person_id
+       ORDER BY m.created_at DESC LIMIT 200`,
+    ).all()
+  ).results;
+  const hidden = (
+    await c.env.DB.prepare('SELECT h.person_id AS id, COALESCE(p.name, h.person_id) AS name FROM hidden h LEFT JOIN people p ON p.id = h.person_id').all()
+  ).results;
+  return c.json({ messages: rows, hidden });
+});
+
+app.post('/api/owner/hide', ownerOnly, async (c) => {
+  const b = await body<{ id: unknown; hide: unknown }>(c);
+  if (typeof b.id !== 'string' || !ID_RE.test(b.id)) return c.json({ error: 'bad_request' }, 400);
+  if (b.hide === false) await c.env.DB.prepare('DELETE FROM hidden WHERE person_id = ?').bind(b.id).run();
+  else
+    await c.env.DB.batch([
+      c.env.DB.prepare('INSERT OR IGNORE INTO hidden (person_id, created_at) VALUES (?, ?)').bind(b.id, Date.now()),
+      c.env.DB.prepare('DELETE FROM results WHERE person_id = ?').bind(b.id),
+      c.env.DB.prepare('DELETE FROM milestones WHERE person_id = ?').bind(b.id),
+      c.env.DB.prepare('DELETE FROM guest_picks WHERE person_id = ?').bind(b.id),
+    ]);
+  return c.json({ ok: true });
+});
+
+app.post('/api/owner/messages/delete', ownerOnly, async (c) => {
+  const b = await body<{ id: unknown }>(c);
+  if (typeof b.id !== 'number') return c.json({ error: 'bad_request' }, 400);
+  await c.env.DB.prepare('DELETE FROM messages WHERE id = ?').bind(b.id).run();
+  return c.json({ ok: true });
+});
+
+app.get('/api/health', (c) => c.json({ ok: true }));
+app.all('/api/*', (c) => c.json({ error: 'not_found' }, 404));
+app.onError((err, c) => {
+  // Never log request bodies; only the error type and a short message.
+  console.error('unhandled', err instanceof Error ? err.name + ': ' + err.message.slice(0, 160) : 'error');
+  return c.json({ error: 'server_error' }, 500);
+});
+
+// ---------- cron: every minute ----------
+
+const BUDGET = 45; // Cloudflare free plan: 50 outgoing requests per run
+
+async function runCron(env: Env, scheduledTime: number) {
+  const key = env.FM_SERVICE_KEY;
+  if (!key) return;
+  const now = scheduledTime || Date.now();
+  const minute = Math.floor(now / MIN);
+  let budget = BUDGET;
+  try {
+    if (await ownerId(env, key)) {
+      await watchOwner(env, key, now);
+      budget -= 1;
+      if (minute % 60 === 11) {
+        await syncOwnerFavorites(env, key, now);
+        budget -= 1;
+      }
+    }
+  } catch (e) {
+    console.error('owner watch', e instanceof Error ? e.name : 'error');
+  }
+  await refreshPeople(env, key, now, budget);
+  if (minute % 60 === 7) await maintain(env, now);
+  if (minute % 15 === 3) await recordResults(env, now).catch((e) => console.error('results', e instanceof Error ? e.name : 'error'));
+}
+
+export default {
+  fetch: app.fetch,
+  async scheduled(event: ScheduledController, env: Env, ctx: ExecutionContext) {
+    ctx.waitUntil(runCron(env, event.scheduledTime));
+  },
+} satisfies ExportedHandler<Env>;

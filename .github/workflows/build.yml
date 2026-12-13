@@ -1,0 +1,25 @@
+# Builds the site from this commit and lists the built file names. Each name contains a hash of the file's
+# contents, so if they match the names the live site loads (shown on its /#/verify page), the live site runs
+# exactly this code.
+name: build
+on:
+  push:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: npx tsc --noEmit -p tsconfig.json
+      - run: npm run build
+      - name: Built file names (compare with the live site's /#/verify page)
+        run: |
+          ls dist/assets | tee -a "$GITHUB_STEP_SUMMARY"
+          sha256sum dist/assets/*.js dist/assets/*.css | tee -a "$GITHUB_STEP_SUMMARY"

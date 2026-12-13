@@ -1,0 +1,29 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "focus-league",
+  "main": "worker/src/index.ts",
+  "compatibility_date": "2026-12-01",
+  "compatibility_flags": ["nodejs_compat"],
+  "assets": {
+    "directory": "./dist",
+    "not_found_handling": "single-page-application",
+    "run_worker_first": ["/api/*", "/__scheduled"]
+  },
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "focus_league",
+      "database_id": "720b06e9-775f-4fff-b903-2b6e23a7ffc4",
+      "migrations_dir": "migrations"
+    }
+  ],
+  "ratelimits": [
+    { "name": "RL_AUTH", "namespace_id": "1001", "simple": { "limit": 10, "period": 60 } },
+    { "name": "RL_GUEST", "namespace_id": "1002", "simple": { "limit": 60, "period": 60 } },
+    { "name": "RL_MEMBER", "namespace_id": "1003", "simple": { "limit": 60, "period": 60 } },
+    { "name": "RL_PING", "namespace_id": "1004", "simple": { "limit": 10, "period": 60 } }
+  ],
+  "triggers": { "crons": ["* * * * *"] },
+  // Only our own console.error lines are kept; per-request logs (URLs, IPs) are off.
+  "observability": { "enabled": true, "logs": { "enabled": true, "invocation_logs": false } }
+}
