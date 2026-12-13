@@ -66,6 +66,9 @@ export function BoardPage({ ctx }: { ctx: Ctx }) {
   const meId = league?.meId ?? null;
   const me = rows.find((r) => r.id === meId);
   const above = me?.rank != null ? ranked[me.rank - 2] : undefined;
+  const below = me?.rank != null ? ranked[me.rank] : undefined;
+  // The bar shows where you sit between the person just below you and the next place up.
+  const floor = below && below.value < (me?.value ?? 0) ? below.value : 0;
   const leader = ranked[0];
   const partners = ctx.member?.partners ?? {};
   const word = PERIOD_WORD[period];
@@ -83,63 +86,72 @@ export function BoardPage({ ctx }: { ctx: Ctx }) {
     <div>
       {/* ---------- where you stand ---------- */}
       {me && me.rank != null ? (
-        <section class={`place-card ${me.rank === 1 ? 'first' : ''}`} aria-label="Your place">
+        <section class={`place-card ${me.rank <= 3 ? `medal m${me.rank}` : ''}`} aria-label="Your place">
           <div class="pc-top">
-            <span>Your place {word}</span>
-            <span>{league.title}</span>
+            Your place {word} · <b>{league.title}</b>
           </div>
           <div class="pc-main">
             <div class="pc-rank">
               {me.rank}
-              <sup>{ordinal(me.rank)}</sup>
+              <span class="suf">{ordinal(me.rank)}</span>
             </div>
             <div class="pc-of">
-              of {ranked.length}
-              <small>{me.rank === 1 ? 'You lead the table' : me.rank <= 3 ? 'On the podium' : `${ranked.length - me.rank} behind you`}</small>
+              out of <b>{ranked.length}</b>
+              <span class="pc-badge">{me.rank === 1 ? 'Leader' : me.rank <= 3 ? 'Podium' : `Top ${Math.max(1, Math.ceil((me.rank / ranked.length) * 100))}%`}</span>
             </div>
           </div>
-          {ranked.length > 1 && (
-            <div class="pc-ladder" aria-hidden="true">
-              <span class="end">{ranked.length}{ordinal(ranked.length)}</span>
-              <div class="track">
-                <div class="fill" style={{ width: `${((ranked.length - me.rank) / (ranked.length - 1)) * 100}%` }} />
-                <i style={{ left: `${((ranked.length - me.rank) / (ranked.length - 1)) * 100}%` }} />
+          <div class="pc-stats">
+            <div>
+              <span class="k">{period === 'all' ? 'Sessions in total' : `Sessions ${word}`}</span>
+              <span class="v">{me.value.toLocaleString()}</span>
+            </div>
+            {move !== 0 ? (
+              <div>
+                <span class="k">Since yesterday</span>
+                <span class={`v ${move > 0 ? 'up' : 'down'}`}>{move > 0 ? `▲ ${move}` : `▼ ${-move}`}</span>
               </div>
-              <span class="end">1st</span>
-            </div>
-          )}
-          <div class="pc-chips">
-            <span>
-              <b>{plural(me.value, 'session')}</b> {period === 'all' ? 'in total' : word}
-            </span>
-            {above ? (
-              <span class="hot">
-                <b>{above.value - me.value + 1}</b> more to pass {shortName(above.name)}
-              </span>
-            ) : (
-              <span class="hot">You lead the table</span>
+            ) : period !== 'today' && me.today != null ? (
+              <div>
+                <span class="k">Today</span>
+                <span class="v">{me.today ? `+${me.today}` : '0'}</span>
+              </div>
+            ) : null}
+            {above && (
+              <div>
+                <span class="k">To pass {shortName(above.name)}</span>
+                <span class="v hot">{(above.value - me.value + 1).toLocaleString()} more</span>
+              </div>
             )}
-            {move !== 0 && <span>{move > 0 ? `▲ up ${move}` : `▼ down ${-move}`} since yesterday</span>}
-            {period !== 'today' && me.today != null && me.today > 0 && <span>+{me.today} today</span>}
           </div>
+          {above ? (
+            <div class="pc-next" aria-hidden="true">
+              <div class="bar">
+                <div style={{ width: `${Math.max(3, Math.min(100, ((me.value - floor) / Math.max(1, above.value + 1 - floor)) * 100))}%` }} />
+              </div>
+              <div class="lbl">
+                <span>
+                  {below ? `${below.rank}${ordinal(below.rank!)} · ${below.value.toLocaleString()}` : 'Start'}
+                </span>
+                <span>
+                  {above.rank}
+                  {ordinal(above.rank!)} · {(above.value + 1).toLocaleString()}
+                </span>
+              </div>
+            </div>
+          ) : (
+            <div class="pc-lead">You're first. {ranked[1] ? `${(me.value - ranked[1].value).toLocaleString()} ahead of ${shortName(ranked[1].name)}.` : ''}</div>
+          )}
         </section>
       ) : me ? (
         <section class="place-card waiting" aria-label="Your place">
           <div class="pc-top">
-            <span>Your place {word}</span>
-            <span>{league.title}</span>
+            Your place {word} · <b>{league.title}</b>
           </div>
           <div class="pc-none">Not on the table yet</div>
-          <div class="pc-chips">
-            <span>
-              Complete a session to get on {period === 'today' ? "today's" : period === 'all' ? 'the' : `${word}'s`} table.
-            </span>
-            {leader && (
-              <span>
-                {shortName(leader.name)} leads with <b>{plural(leader.value, 'session')}</b>
-              </span>
-            )}
-          </div>
+          <p class="pc-lead">
+            Complete a session to get on {period === 'today' ? "today's" : period === 'all' ? 'the' : `${word}'s`} table.
+            {leader ? ` ${shortName(leader.name)} leads with ${plural(leader.value, 'session')}.` : ''}
+          </p>
         </section>
       ) : (
         <section class="hero">
