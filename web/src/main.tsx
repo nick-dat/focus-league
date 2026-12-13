@@ -82,6 +82,8 @@ function useRoute(): string {
 
 type Phase = 'loading' | 'landing' | 'importing' | 'ready';
 
+const claimed = new Set<string>();
+
 function App() {
   const [phase, setPhase] = useState<Phase>('loading');
   const [version, setVersion] = useState(0); // bumps when the local store changes
@@ -170,10 +172,16 @@ function App() {
       } else if (h.startsWith('owner/')) {
         const [token, code] = h.slice(6).split('/');
         try {
-          await api.ownerClaim(token);
+          if (!claimed.has(token)) {
+            claimed.add(token); // a one-time link: never send it twice
+            await api.ownerClaim(token);
+          }
           if (code) await saveMyInvite({ code, manage: null });
         } catch {
-          setNotice('That owner link has expired or was already used.');
+          // Only complain if this browser isn't signed in as owner anyway.
+          const ok = await api.owner().then((r) => r.owner).catch(() => false);
+          if (!ok) setNotice('That owner link has expired or was already used.');
+          else if (code) await saveMyInvite({ code, manage: null });
         }
         history.replaceState(null, '', '/#/');
       }
