@@ -5,6 +5,7 @@ import { api } from '../api';
 import type { Ctx, League } from '../main';
 import { byDay, streaks } from '../stats';
 import { addDays, dayKey, keyWeekday } from '../../../shared/time';
+import { type Goals, clearMonth, loadGoals, monthTargetFor, prevMonthKey, saveGoals, suggestedDay, suggestedWeek, weekKeyOf } from '../goals';
 import { ordinal, plural } from '../util';
 import { loadMyInvite, possessive } from '../prefs';
 import { useBoard } from './Board';
@@ -91,6 +92,36 @@ export function AwardsPage({ ctx }: { ctx: Ctx }) {
     return out;
   }, [m, miles]);
 
+  // Sessions per day, week and month: from your sessions (with a key) and from recorded results (public counts).
+  const totals = useMemo(() => {
+    const days = new Map<string, number>();
+    const weeks = new Map<string, number>();
+    const months = new Map<string, number>();
+    if (m) {
+      for (const [k, d] of byDay(m.sessions)) {
+        days.set(k, d.sessions);
+        const wk = weekKeyOf(k, ctx.prefs.weekStart);
+        weeks.set(wk, (weeks.get(wk) ?? 0) + d.sessions);
+        months.set(k.slice(0, 7), (months.get(k.slice(0, 7)) ?? 0) + d.sessions);
+      }
+    }
+    for (const r of rows) {
+      const map = r.period === 'day' ? days : r.period === 'week' ? weeks : months;
+      map.set(r.pkey, Math.max(map.get(r.pkey) ?? 0, r.value));
+    }
+    return { days, weeks, months };
+  }, [m, rows.length, ctx.prefs.weekStart]);
+  const [goals, setGoals] = useState<Goals>(loadGoals);
+  const todayKey = dayKey(Date.now(), ctx.tz);
+  const nowMonthKey = todayKey.slice(0, 7);
+  const monthTarget = monthTargetFor(nowMonthKey, totals.months, goals);
+  const dayTarget = goals.day ?? suggestedDay(monthTarget);
+  const weekTarget = goals.week ?? suggestedWeek(monthTarget);
+  // Where you are now: from your sessions with a key, otherwise from the live table's public counts.
+  const now = m
+    ? { day: totals.days.get(todayKey) ?? 0, week: totals.weeks.get(weekKeyOf(todayKey, ctx.prefs.weekStart)) ?? 0, month: totals.months.get(nowMonthKey) ?? 0 }
+    : { day: meRow?.counts?.today ?? 0, week: meRow?.counts?.week ?? 0, month: meRow?.counts?.month ?? 0 };
+
   const awards: Award[] = useMemo(() => {
     const list: Award[] = [];
     const nowMonth = dayKey(Date.now(), ctx.tz).slice(0, 7);
@@ -131,21 +162,7 @@ export function AwardsPage({ ctx }: { ctx: Ctx }) {
 
     // Big days, weeks and months: from your sessions (with a key) or from recorded results (public counts).
     // Each one can be earned again and again, so it shows how many times, and how many this month.
-    const dayVals = new Map<string, number>();
-    const weekVals = new Map<string, number>();
-    const monthVals = new Map<string, number>();
-    if (m) {
-      for (const [k, d] of byDay(m.sessions)) {
-        dayVals.set(k, d.sessions);
-        const wk = addDays(k, -((keyWeekday(k) - m.settings.weekStart + 7) % 7));
-        weekVals.set(wk, (weekVals.get(wk) ?? 0) + d.sessions);
-        monthVals.set(k.slice(0, 7), (monthVals.get(k.slice(0, 7)) ?? 0) + d.sessions);
-      }
-    }
-    for (const r of rows) {
-      const map = r.period === 'day' ? dayVals : r.period === 'week' ? weekVals : monthVals;
-      map.set(r.pkey, Math.max(map.get(r.pkey) ?? 0, r.value));
-    }
+    const { days: dayVals, weeks: weekVals, months: monthVals } = totals;
     const inMonth = (k: string) => k.startsWith(nowMonth);
     const big = (title: string, desc: string, tier: Tier, map: Map<string, number>, need: number) => {
       const hits = [...map].filter(([, v]) => v >= need);
@@ -167,6 +184,16 @@ export function AwardsPage({ ctx }: { ctx: Ctx }) {
     big('Marathon week', '25 sessions in one week', 'gold', weekVals, 25);
     big('Big month', '40 sessions in one month', 'silver', monthVals, 40);
     big('Monster month', '80 sessions in one month', 'gold', monthVals, 80);
+
+    // Goals: hitting your own daily and weekly goals, and the monthly challenge. Earned again and again.
+    const hitDays = [...dayVals].filter(([, v]) => v >= dayTarget);
+    const hitWeeks = [...weekVals].filter(([, v]) => v >= weekTarget);
+    const hitMonths = [...monthVals].filter(([k, v]) => v >= monthTargetFor(k, monthVals, goals));
+    const goal = (title: string, desc: string, tier: Tier, icon: IconName, hits: [string, number][]) =>
+      add('Goals', title, desc, tier, icon, hits.length > 0, { count: hits.length, monthCount: hits.filter(([k]) => inMonth(k)).length });
+    goal('Daily goal', `Hit your daily goal (${dayTarget} sessions)`, 'bronze', 'calendar', hitDays);
+    goal('Weekly goal', `Hit your weekly goal (${weekTarget} sessions)`, 'silver', 'calendar', hitWeeks);
+    goal('Monthly challenge', 'Beat your monthly challenge', 'gold', 'trophy', hitMonths);
 
     // Habits need your sessions, so they need your key.
     if (m) {
@@ -216,7 +243,7 @@ export function AwardsPage({ ctx }: { ctx: Ctx }) {
         add('Habits', t, d, 'bronze', 'key', false, { needsKey: true });
     }
     return list;
-  }, [total, milestoneDate, rows.length, m]);
+  }, [total, milestoneDate, rows.length, m, totals, goals, dayTarget, weekTarget]);
 
   const timeline = useMemo(() => {
     const ev: { sort: string; place?: number; text: string; when: string; sub: string }[] = [];
@@ -245,15 +272,6 @@ export function AwardsPage({ ctx }: { ctx: Ctx }) {
       </div>
     );
 
-  // Sessions per month: from your sessions (with a key) or from recorded monthly results; this month from the live table.
-  const monthTotals = useMemo(() => {
-    const map = new Map<string, number>();
-    if (m) for (const [k, d] of byDay(m.sessions)) map.set(k.slice(0, 7), (map.get(k.slice(0, 7)) ?? 0) + d.sessions);
-    for (const r of rows) if (r.period === 'month') map.set(r.pkey, Math.max(map.get(r.pkey) ?? 0, r.value));
-    return map;
-  }, [m, rows.length]);
-  const nowMonthKey = dayKey(Date.now(), ctx.tz).slice(0, 7);
-  const thisMonthCount = m ? monthTotals.get(nowMonthKey) ?? 0 : meRow?.counts?.month ?? 0;
   const unlocked = awards.filter((a) => a.done).length;
   const countable = awards.filter((a) => !a.needsKey).length;
   const groups = [...new Set(awards.map((a) => a.group))];
@@ -291,7 +309,15 @@ export function AwardsPage({ ctx }: { ctx: Ctx }) {
         </div>
       </div>
       <Buddy unlocked={unlocked} owned={new Set(awards.filter((a) => a.done).map((a) => a.title))} />
-      <MonthlyChallenge months={monthTotals} current={thisMonthCount} tz={ctx.tz} />
+      <GoalsCard
+        goals={goals}
+        setGoals={setGoals}
+        now={now}
+        targets={{ day: dayTarget, week: weekTarget, month: monthTarget }}
+        months={totals.months}
+        monthKey={nowMonthKey}
+        todayKey={todayKey}
+      />
 
       {!shared.length && (
         <div class="note" style={{ marginTop: 18 }}>
@@ -355,7 +381,7 @@ export function AwardsPage({ ctx }: { ctx: Ctx }) {
                   <div class="d">{a.desc}</div>
                   {a.done ? (
                     <div class="w">
-                      {a.count && a.count > 1 ? (
+                      {a.count != null && a.count >= 1 ? (
                         <>
                           <b class="times">×{a.count}</b> {a.monthCount ? `· ${a.monthCount} this month` : '· none yet this month'}
                         </>
@@ -512,55 +538,160 @@ function Buddy({ unlocked, owned }: { unlocked: number; owned: Set<string> }) {
   );
 }
 
-const prevMonthKey = (k: string) => {
-  const [y, mo] = k.split('-').map(Number);
-  return mo === 1 ? `${y - 1}-12` : `${y}-${String(mo - 1).padStart(2, '0')}`;
-};
 const monthName = (k: string, style: 'long' | 'short' = 'long') => new Date(k + '-15T12:00:00Z').toLocaleDateString('en-GB', { month: style });
-/** Your target for a month: 10% more than the month before (at least 10), or 20 if we don't know the month before. */
-const targetFor = (prev: number | undefined) => (prev ? Math.max(10, Math.ceil(prev * 1.1)) : 20);
 
-/** A fresh personal goal every month, a little above last month, like the monthly challenges in fitness apps. */
-function MonthlyChallenge({ months, current, tz }: { months: Map<string, number>; current: number; tz: string }) {
-  const now = dayKey(Date.now(), tz);
-  const key = now.slice(0, 7);
-  const prev = months.get(prevMonthKey(key));
-  const target = targetFor(prev);
-  const [y, mo, d] = now.split('-').map(Number);
-  const daysInMonth = new Date(Date.UTC(y, mo, 0)).getUTCDate();
-  const daysLeft = daysInMonth - d + 1;
-  const left = Math.max(0, target - current);
-  const won = current >= target;
-  // The last 6 finished months we can judge (we need the month before each, too).
+/** Goals: the monthly 5% challenge (accept it or set your own), plus daily and weekly goals. */
+function GoalsCard({
+  goals,
+  setGoals,
+  now,
+  targets,
+  months,
+  monthKey,
+  todayKey,
+}: {
+  goals: Goals;
+  setGoals: (g: Goals) => void;
+  now: { day: number; week: number; month: number };
+  targets: { day: number; week: number; month: number };
+  months: Map<string, number>;
+  monthKey: string;
+  todayKey: string;
+}) {
+  const [editing, setEditing] = useState(false);
+  const [form, setForm] = useState({ day: String(targets.day), week: String(targets.week), month: String(targets.month) });
+  const prev = months.get(prevMonthKey(monthKey));
+  const custom = goals.monthKey === monthKey && goals.month != null;
+  const accepted = goals.monthKey === monthKey && goals.accepted;
+  const [y, mo, d] = todayKey.split('-').map(Number);
+  const daysLeft = new Date(Date.UTC(y, mo, 0)).getUTCDate() - d + 1;
+  const left = Math.max(0, targets.month - now.month);
+  const won = now.month >= targets.month;
+
+  const accept = () => {
+    const g = { ...goals, monthKey, accepted: true, month: custom ? goals.month : null };
+    saveGoals(g, targets.month);
+    setGoals(g);
+  };
+  const save = (e: Event) => {
+    e.preventDefault();
+    const n = (v: string) => (/^\d+$/.test(v.trim()) && Number(v) > 0 ? Math.min(2000, Number(v)) : null);
+    const month = n(form.month) ?? targets.month;
+    const g: Goals = { day: n(form.day), week: n(form.week), month, monthKey, accepted: true };
+    saveGoals(g, month);
+    setGoals(g);
+    setEditing(false);
+  };
+  const reset = () => {
+    clearMonth(monthKey);
+    const g: Goals = { day: null, week: null, month: null, monthKey, accepted: false };
+    saveGoals(g, targets.month);
+    setGoals(g);
+    setEditing(false);
+  };
+
+  // Past months you can be judged on (the month before is needed for the 5% challenge).
   const past: { k: string; won: boolean }[] = [];
-  for (let k = prevMonthKey(key), i = 0; i < 6; k = prevMonthKey(k), i++) {
+  for (let k = prevMonthKey(monthKey), i = 0; i < 6; k = prevMonthKey(k), i++) {
     const v = months.get(k);
-    const before = months.get(prevMonthKey(k));
-    if (v == null || before == null) continue;
-    past.unshift({ k, won: v >= targetFor(before) });
+    if (v == null) continue;
+    past.unshift({ k, won: v >= monthTargetFor(k, months, goals) });
   }
+
+  const row = (label: string, have: number, need: number) => (
+    <div class="g-row">
+      <span class="k">{label}</span>
+      <div class="bar">
+        <div style={{ width: `${Math.min(100, Math.round((have / need) * 100))}%` }} />
+      </div>
+      <span class="v">
+        {have.toLocaleString()} / {need.toLocaleString()}
+        {have >= need ? ' ✓' : ''}
+      </span>
+    </div>
+  );
+
   return (
     <div class={`challenge ${won ? 'won' : ''}`}>
       <div class="ch-top">
-        <span class="label">{monthName(key)} challenge</span>
+        <span class="label">
+          {monthName(monthKey)} · {custom ? 'your goal' : '5% challenge'}
+        </span>
         <span class="pc-pill">{won ? 'Done!' : `${daysLeft} ${daysLeft === 1 ? 'day' : 'days'} left`}</span>
       </div>
       <div class="ch-main">
-        <span class="ch-num">{current.toLocaleString()}</span>
-        <span class="ch-of">/ {target.toLocaleString()} sessions</span>
+        <span class="ch-num">{now.month.toLocaleString()}</span>
+        <span class="ch-of">/ {targets.month.toLocaleString()} sessions</span>
       </div>
       <div class="bar">
-        <div style={{ width: `${Math.min(100, Math.round((current / target) * 100))}%` }} />
+        <div style={{ width: `${Math.min(100, Math.round((now.month / targets.month) * 100))}%` }} />
       </div>
       <div class="hint">
         {won
-          ? `You beat this month's goal. Every extra session now is a bonus.`
-          : prev
-            ? `${left.toLocaleString()} to go, about ${Math.ceil(left / daysLeft)} a day. The goal is 10% more than ${monthName(prevMonthKey(key))} (${prev.toLocaleString()}). It resets every month.`
-            : `${left.toLocaleString()} to go. Next month's goal will be 10% more than this month.`}
+          ? "You did it. Every extra session now is a bonus."
+          : `${left.toLocaleString()} to go, about ${Math.ceil(left / daysLeft)} a day. `}
+        {!won && !custom && (prev ? `That's 5% more than ${monthName(prevMonthKey(monthKey))} (${prev.toLocaleString()}).` : 'Starting goal: 30 sessions.')}
       </div>
+
+      {!editing && (
+        <div class="g-actions">
+          {accepted ? (
+            <span class="tag ok">Challenge accepted ✓</span>
+          ) : (
+            <button class="btn signal" onClick={accept}>
+              Accept the challenge
+            </button>
+          )}
+          <button
+            class="btn quiet"
+            onClick={() => {
+              setForm({ day: String(targets.day), week: String(targets.week), month: String(targets.month) });
+              setEditing(true);
+            }}
+          >
+            Set my own goals
+          </button>
+        </div>
+      )}
+
+      {editing && (
+        <form class="g-form" onSubmit={save}>
+          <div class="row">
+            <div class="field">
+              <label for="g-d">Daily goal</label>
+              <input id="g-d" class="input" inputMode="numeric" value={form.day} onInput={(e) => { const v = (e.target as HTMLInputElement).value; setForm((cur) => ({ ...cur, day: v })); }} />
+            </div>
+            <div class="field">
+              <label for="g-w">Weekly goal</label>
+              <input id="g-w" class="input" inputMode="numeric" value={form.week} onInput={(e) => { const v = (e.target as HTMLInputElement).value; setForm((cur) => ({ ...cur, week: v })); }} />
+            </div>
+            <div class="field">
+              <label for="g-m">{monthName(monthKey)} goal</label>
+              <input id="g-m" class="input" inputMode="numeric" value={form.month} onInput={(e) => { const v = (e.target as HTMLInputElement).value; setForm((cur) => ({ ...cur, month: v })); }} />
+            </div>
+          </div>
+          <div class="g-actions">
+            <button class="btn solid" type="submit">
+              Save and accept
+            </button>
+            <button class="btn quiet" type="button" onClick={() => setEditing(false)}>
+              Cancel
+            </button>
+            <button class="linkish" type="button" onClick={reset}>
+              Back to the 5% challenge
+            </button>
+          </div>
+        </form>
+      )}
+
+      <div class="g-rows">
+        {row('Today', now.day, targets.day)}
+        {row('This week', now.week, targets.week)}
+      </div>
+      <div class="hint">Hitting your goals counts as achievements, grows your buddy and unlocks wardrobe items.</div>
+
       {past.length > 0 && (
-        <div class="ch-past" aria-label="Past monthly challenges">
+        <div class="ch-past" aria-label="Past months">
           {past.map((p) => (
             <span class={p.won ? 'won' : ''} title={p.won ? 'Challenge won' : 'Missed'}>
               {monthName(p.k, 'short')} {p.won ? '✓' : '–'}

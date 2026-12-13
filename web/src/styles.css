@@ -472,3 +472,12 @@ h2 { font-stretch: 112%; font-weight: 750; font-size: 13px; text-transform: uppe
 .ch-past span.won { background: #fff1c2; color: #7a5600; }
 :root[data-theme='dark'] .ch-past span.won { background: #3d3214; color: #ffd76a; }
 .award .w .times { font-weight: 800; font-size: 13px; }
+/* goals card */
+.g-actions { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin-top: 4px; }
+.g-form .row { gap: 10px; }
+.g-form .field { margin-bottom: 8px; min-width: 110px; }
+.g-rows { display: grid; gap: 6px; margin-top: 6px; }
+.g-row { display: grid; grid-template-columns: 90px minmax(0, 1fr) auto; gap: 10px; align-items: center; font-size: 14px; }
+.g-row .k { color: var(--ink-2); font-weight: 600; }
+.g-row .v { font-weight: 750; min-width: 70px; text-align: right; }
+.g-row .bar { height: 8px; }

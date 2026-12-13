@@ -1,7 +1,7 @@
 // Your focus buddy: a small character that grows as you unlock achievements, and wears what you've earned.
 export type Species = 'fox' | 'owl' | 'sprout';
-export type Hat = 'none' | 'cap' | 'headphones' | 'party' | 'crown';
-export type Neck = 'none' | 'scarf' | 'bowtie' | 'medal' | 'cape';
+export type Hat = 'none' | 'cap' | 'beanie' | 'headphones' | 'party' | 'laurel' | 'crown';
+export type Neck = 'none' | 'scarf' | 'star' | 'bowtie' | 'medal' | 'cape';
 export type Face = 'none' | 'glasses' | 'shades';
 export interface Outfit {
   hat: Hat;
@@ -27,10 +27,13 @@ export function stageFor(unlocked: number): number {
 /** Wardrobe: each item is earned by one achievement (by its title). */
 export const WARDROBE: { slot: keyof Outfit; id: string; name: string; unlock: string }[] = [
   { slot: 'hat', id: 'cap', name: 'Cap', unlock: '25 sessions' },
+  { slot: 'hat', id: 'beanie', name: 'Beanie', unlock: 'Daily goal' },
   { slot: 'hat', id: 'headphones', name: 'Headphones', unlock: 'Four-session day' },
   { slot: 'hat', id: 'party', name: 'Party hat', unlock: 'On the podium' },
+  { slot: 'hat', id: 'laurel', name: 'Laurel wreath', unlock: 'Monthly challenge' },
   { slot: 'hat', id: 'crown', name: 'Crown', unlock: 'Day winner' },
   { slot: 'neck', id: 'scarf', name: 'Scarf', unlock: '250 sessions' },
+  { slot: 'neck', id: 'star', name: 'Star badge', unlock: 'Weekly goal' },
   { slot: 'neck', id: 'bowtie', name: 'Bow tie', unlock: 'Week podium' },
   { slot: 'neck', id: 'medal', name: 'Gold medal', unlock: 'Week winner' },
   { slot: 'neck', id: 'cape', name: 'Cape', unlock: 'Month winner' },
@@ -166,6 +169,25 @@ function HatPart({ kind, a }: { kind: Hat; a: Anchors }) {
         <circle cx="100" cy={y - 37} r="5" fill={GOLD} />
       </g>
     );
+  if (kind === 'beanie')
+    return (
+      <g>
+        <path d={`M70 ${y + 8} C 70 ${y - 28} 130 ${y - 28} 130 ${y + 8} Z`} fill="#2f8f6b" />
+        <rect x="68" y={y + 2} width="64" height="10" rx="4" fill="#24704f" />
+        <circle cx="100" cy={y - 22} r="7" fill="#fff6ea" />
+      </g>
+    );
+  if (kind === 'laurel')
+    return (
+      <g fill="#53b35f">
+        {[0, 1, 2, 3].map((i) => (
+          <>
+            <ellipse cx={78 + i * 4} cy={y + 2 - i * 7} rx="5" ry="9" transform={`rotate(${-50 + i * 12} ${78 + i * 4} ${y + 2 - i * 7})`} />
+            <ellipse cx={122 - i * 4} cy={y + 2 - i * 7} rx="5" ry="9" transform={`rotate(${50 - i * 12} ${122 - i * 4} ${y + 2 - i * 7})`} />
+          </>
+        ))}
+      </g>
+    );
   if (kind === 'crown') return <path d={`M78 ${y + 6} L82 ${y - 14} L92 ${y - 2} L100 ${y - 20} L108 ${y - 2} L118 ${y - 14} L122 ${y + 6} Z`} fill={GOLD} />;
   if (kind === 'headphones')
     return (
@@ -181,6 +203,13 @@ function HatPart({ kind, a }: { kind: Hat; a: Anchors }) {
 function NeckPart({ kind, y }: { kind: Neck; y: number }) {
   if (kind === 'scarf')
     return <path d={`M72 ${y} C 88 ${y + 10} 112 ${y + 10} 128 ${y} L128 ${y + 9} C 112 ${y + 19} 88 ${y + 19} 72 ${y + 9} Z`} fill="#e0472b" />;
+  if (kind === 'star')
+    return (
+      <path
+        d={`M100 ${y + 4} l4 9 l10 1 l-7.5 6.5 l2.5 10 l-9 -5.5 l-9 5.5 l2.5 -10 l-7.5 -6.5 l10 -1 Z`}
+        fill="#f2b81c"
+      />
+    );
   if (kind === 'bowtie')
     return (
       <g>
