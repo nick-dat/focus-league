@@ -16,7 +16,7 @@ import { StatsPage } from './pages/Stats';
 import { GoalPage } from './pages/Goal';
 import { SettingsPage } from './pages/Settings';
 import { GuestMePage } from './pages/GuestMe';
-import { PrivacyPage, VerifyPage } from './pages/Privacy';
+import { PrivacyPage, TermsPage, VerifyPage } from './pages/Privacy';
 import { UsagePage } from './pages/Usage';
 import { AwardsPage } from './pages/Awards';
 import { ContactPage } from './pages/Contact';
@@ -433,6 +433,7 @@ function App() {
   const infoCtx = phase === 'ready' ? ctx : null;
   if (route === 'privacy') return <Frame ctx={infoCtx} route={route} page={<PrivacyPage />} />;
   if (route === 'verify') return <Frame ctx={infoCtx} route={route} page={<VerifyPage />} />;
+  if (route === 'terms') return <Frame ctx={infoCtx} route={route} page={<TermsPage />} />;
   if (route === 'contact') return <Frame ctx={infoCtx} route={route} page={<ContactPage ctx={ctx} />} />;
   // The owner area works from anywhere, even before you pick yourself or add a key.
   if (route === 'usage' && owner && phase !== 'ready') return <Frame ctx={null} route={route} page={<UsagePage />} />;
@@ -500,7 +501,7 @@ function Frame({
   notice?: string | null;
   onDismiss?: () => void;
 }) {
-  const r = ['stats', 'goal', 'me', 'settings', 'usage', 'privacy', 'verify', 'awards', 'contact'].includes(route) ? route : 'board';
+  const r = ['stats', 'goal', 'me', 'settings', 'usage', 'privacy', 'verify', 'awards', 'contact', 'terms'].includes(route) ? route : 'board';
   const link = (to: string, label: string) => (
     <a href={`#/${to === 'board' ? '' : to}`} class={r === to ? 'on' : ''}>
       {label}
@@ -527,7 +528,7 @@ function Frame({
         {member?.user.photoUrl ? <img class="avatar" src={member.user.photoUrl} alt="" referrerpolicy="no-referrer" /> : null}
         <ThemeButton />
       </header>
-      {['privacy', 'verify', 'contact', 'usage'].includes(route) && (
+      {['privacy', 'verify', 'contact', 'usage', 'terms'].includes(route) && (
         <button class="back" onClick={goBack}>
           ← Back
         </button>
@@ -561,11 +562,9 @@ function Frame({
             <i class={ctx.syncing ? 'busy' : ''} />
             {ctx.syncing ? 'Checking Focusmate…' : member ? `Live · checked ${timeAgo(member.lastSync)}` : 'Live · updates every minute'}
           </span>
-        ) : (
-          <span>Free volunteer project</span>
-        )}
+        ) : null}
         <span>
-          Free volunteer project · <a href="#/contact">Contact</a> · <a href="#/privacy">Privacy</a> · <a href="#/verify">Verify</a> · Not affiliated with Focusmate
+          Free volunteer project · <a href="#/contact">Contact</a> · <a href="#/privacy">Privacy</a> · <a href="#/terms">Terms</a> · <a href="#/verify">Verify</a> · Not affiliated with Focusmate Inc.
         </span>
       </footer>
     </div>

@@ -142,7 +142,7 @@ const ownerOnly = async (c: C, next: Next) => {
 async function admit(c: C, ids: string[], now: number) {
   const json = JSON.stringify(ids);
   const unknown = (
-    await c.env.DB.prepare(`SELECT value AS id FROM json_each(?) WHERE value NOT IN (SELECT id FROM people)`).bind(json).all<{ id: string }>()
+    await c.env.DB.prepare(`SELECT value AS id FROM json_each(?) WHERE value NOT IN (SELECT id FROM people) AND value NOT IN (SELECT person_id FROM hidden)`).bind(json).all<{ id: string }>()
   ).results.map((r) => r.id);
   if (!unknown.length) return;
   const k = `${Math.floor(now / (60 * MIN))}|${await clientHash(c, 'admit')}`;
@@ -187,6 +187,13 @@ app.post('/api/board', rateLimit('RL_GUEST'), async (c) => {
 
 // ---------- the public league (the site owner's favorites): anyone can find themselves on it ----------
 
+/** League member lists as served to browsers: people removed at their request are left out entirely. */
+async function visibleIds(c: C, idsJson: string): Promise<string[]> {
+  return (
+    await c.env.DB.prepare('SELECT value AS id FROM json_each(?) WHERE value NOT IN (SELECT person_id FROM hidden)').bind(idsJson).all<{ id: string }>()
+  ).results.map((r) => r.id);
+}
+
 app.get('/api/public', rateLimit('RL_GUEST'), async (c) => {
   const row = await c.env.DB.prepare('SELECT owner_id, owner_name, ids FROM invites WHERE is_public = 1 LIMIT 1').first<{
     owner_id: string;
@@ -194,7 +201,7 @@ app.get('/api/public', rateLimit('RL_GUEST'), async (c) => {
     ids: string;
   }>();
   if (!row) return c.json({ error: 'not_found' }, 404);
-  const info: LeagueInfo = { ownerId: row.owner_id, ownerName: row.owner_name, ids: JSON.parse(row.ids) };
+  const info: LeagueInfo = { ownerId: row.owner_id, ownerName: row.owner_name, ids: await visibleIds(c, row.ids) };
   return c.json(info);
 });
 
@@ -229,7 +236,7 @@ app.post('/api/league', rateLimit('RL_GUEST'), async (c) => {
   await c.env.DB.prepare('UPDATE invites SET last_used = ?1 WHERE code_hash = ?2 AND last_used < ?1 - ?3')
     .bind(Date.now(), await sha256(code), 1440 * MIN)
     .run();
-  const info: LeagueInfo = { ownerId: row.owner_id, ownerName: row.owner_name, ids: JSON.parse(row.ids) };
+  const info: LeagueInfo = { ownerId: row.owner_id, ownerName: row.owner_name, ids: await visibleIds(c, row.ids) };
   return c.json(info);
 });
 
@@ -456,6 +463,11 @@ app.post('/api/owner/hide', ownerOnly, async (c) => {
       c.env.DB.prepare('DELETE FROM results WHERE person_id = ?').bind(b.id),
       c.env.DB.prepare('DELETE FROM milestones WHERE person_id = ?').bind(b.id),
       c.env.DB.prepare('DELETE FROM guest_picks WHERE person_id = ?').bind(b.id),
+      // Erase what we hold about them; only the bare id stays in `hidden` so they are never added again.
+      c.env.DB.prepare('DELETE FROM snapshots WHERE person_id = ?').bind(b.id),
+      c.env.DB.prepare('DELETE FROM people WHERE id = ?').bind(b.id),
+      // Invite links they created go too (their name was shown on them). The site's own main table is kept.
+      c.env.DB.prepare(`DELETE FROM invites WHERE owner_id = ? AND manage_hash != '-'`).bind(b.id),
     ]);
   return c.json({ ok: true });
 });

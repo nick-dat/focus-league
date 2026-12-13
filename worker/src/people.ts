@@ -140,6 +140,9 @@ export async function maintain(env: Env, now: number): Promise<void> {
   const ids = JSON.stringify(gone);
   await env.DB.batch([
     env.DB.prepare(`DELETE FROM snapshots WHERE person_id IN (SELECT value FROM json_each(?))`).bind(ids),
+    // A person no longer tracked takes their achievement history with them (data minimisation; see the privacy policy).
+    env.DB.prepare(`DELETE FROM results WHERE person_id IN (SELECT value FROM json_each(?))`).bind(ids),
+    env.DB.prepare(`DELETE FROM milestones WHERE person_id IN (SELECT value FROM json_each(?))`).bind(ids),
     env.DB.prepare(`DELETE FROM people WHERE id IN (SELECT value FROM json_each(?))`).bind(ids),
     // Snapshots older than 40 days are only needed as each person's last known count before that point.
     env.DB.prepare(
@@ -147,6 +150,8 @@ export async function maintain(env: Env, now: number): Promise<void> {
     ).bind(cut),
     env.DB.prepare(`DELETE FROM owner_tokens WHERE expires_at < ?`).bind(now),
     env.DB.prepare(`DELETE FROM admit_log WHERE k < ?`).bind(String(Math.floor(now / (60 * MIN)) - 2)),
+    // Invite-link limits are keyed 'inv|day|hash' (which sorts after the numeric keys above): drop past days.
+    env.DB.prepare(`DELETE FROM admit_log WHERE k LIKE 'inv|%' AND k < ?`).bind(`inv|${today}`),
     env.DB.prepare(`DELETE FROM usage_seen WHERE day != ?`).bind(today),
     env.DB.prepare(`DELETE FROM guest_picks WHERE day < ?`).bind(new Date(now - 30 * DAY).toISOString().slice(0, 10)),
     env.DB.prepare(`DELETE FROM owner_watch WHERE state = 'cancelled' AND start_ms < ?`).bind(now - 7 * DAY),

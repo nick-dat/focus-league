@@ -481,3 +481,13 @@ h2 { font-stretch: 112%; font-weight: 750; font-size: 13px; text-transform: uppe
 .g-row .k { color: var(--ink-2); font-weight: 600; }
 .g-row .v { font-weight: 750; min-width: 70px; text-align: right; }
 .g-row .bar { height: 8px; }
+
+/* ---------- legal pages ---------- */
+.legal h3 { font-size: 15px; margin: 20px 0 6px; }
+.legal .summary { border: 1.5px solid var(--ink); padding: 14px 16px 16px; margin: 14px 0 8px; }
+.legal .summary > b { font-size: 13px; text-transform: uppercase; letter-spacing: .04em; }
+.legal-table { width: 100%; border-collapse: collapse; font-size: 14px; margin: 8px 0; }
+.legal-table th { text-align: left; font-weight: 650; border-bottom: 1.5px solid var(--ink); padding: 0 8px 6px 0; }
+.legal-table td { vertical-align: top; border-bottom: 1px solid var(--rule-2); padding: 8px 8px 8px 0; color: var(--ink-2); }
+.legal-table td:first-child { width: 42%; color: var(--ink); }
+.legal .summary p { margin: 8px 0 0; color: var(--ink); }

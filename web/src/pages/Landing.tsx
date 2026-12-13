@@ -132,7 +132,7 @@ export function Landing({ ctx, notice, onReady }: { ctx: Ctx; notice: string | n
             <h2>Find yourself</h2>
             <p class="muted" style={{ margin: '6px 0 12px' }}>
               {info
-                ? `The main league is a public table of ${info.ids.length} Focusmate members, the favorites of ${shortName(info.ownerName)}, who runs this site. Type your Focusmate name and tap yourself.`
+                ? `The main league is a public table of ${info.ids.length} Focusmate members, the favorites of ${shortName(info.ownerName)}. Type your Focusmate name and tap yourself.`
                 : failed
                   ? "Couldn't load the main table."
                   : 'Loading the main table…'}
