@@ -57,6 +57,9 @@ export interface Ctx {
   lookupNames: (ids: string[]) => void;
   forget: (force?: boolean) => Promise<void>;
   setOwner: (o: Ctx['owner']) => void;
+  setSpectator: (on: boolean) => void;
+  leagueKey: string;
+  setLeagueKey: (k: string) => void;
 }
 
 const browserTz = () => Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
@@ -66,6 +69,7 @@ function useRoute(): string {
   const [route, setRoute] = useState(readHash());
   useEffect(() => {
     const on = () => {
+      sessionStorage.setItem('fl.nav', '1');
       setRoute(readHash());
       hideTip();
       window.scrollTo(0, 0);
@@ -94,17 +98,47 @@ function App() {
   const [syncing, setSyncing] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  // Which league tab is open. Kept in state so every page follows a switch at once.
+  const [leagueKey, setLeagueKeyState] = useState(() => localStorage.getItem('fl.league') || 'fav');
   const [progress, setProgress] = useState(0);
   const route = useRoute();
   const keyRef = useRef<string | null>(null);
   const storeRef = useRef<data.Store | null>(null);
   const busy = useRef(false);
+  // One thing at a time touches your local data (sync, import, connecting a key).
+  const lock = useRef<Promise<unknown>>(Promise.resolve());
+  const exclusive = <T,>(fn: () => Promise<T>): Promise<T> => {
+    const p = lock.current.then(fn, fn);
+    lock.current = p.catch(() => {});
+    return p;
+  };
 
   const bump = () => setVersion((v) => v + 1);
+  const setLeagueKey = (k: string) => {
+    localStorage.setItem('fl.league', k);
+    setLeagueKeyState(k);
+  };
 
   const setJoined = useCallback(async (j: Joined[]) => {
     await saveJoined(j);
     setJoinedState(j);
+  }, []);
+
+  const importAll = useCallback(async () => {
+    const key = keyRef.current!;
+    const store = storeRef.current!;
+    setPhase('importing');
+    setProgress(0);
+    try {
+      await data.fullLoad(key, store, setProgress);
+      await data.refreshRecent(key, store);
+      setError(null);
+    } catch (e) {
+      // Shown as a banner; the next minute's sync tries the import again.
+      setError(e instanceof FmError && (e.status === 401 || e.status === 403) ? 'invalid_key' : 'import_failed');
+    }
+    bump();
+    setPhase('ready');
   }, []);
 
   /** One refresh cycle for someone with a key: Focusmate first, then the owner's server-side watch. */
@@ -112,9 +146,12 @@ function App() {
     const key = keyRef.current;
     const store = storeRef.current;
     if (!key || !store || busy.current) return;
+    if (!store.fullAt) return exclusive(() => importAll()); // an earlier import didn't finish: resume it
     busy.current = true;
     setSyncing(true);
+    await exclusive(async () => {
     try {
+      if (storeRef.current !== store) return; // the key was replaced meanwhile
       await data.refreshRecent(key, store);
       if (isOwner) {
         const w = await api.ownerWatch().catch(() => null);
@@ -131,24 +168,10 @@ function App() {
       busy.current = false;
       setSyncing(false);
       bump();
-      setTick((t) => t + 1);
     }
-  }, []);
+    });
+  }, [importAll]);
 
-  const importAll = useCallback(async () => {
-    const key = keyRef.current!;
-    const store = storeRef.current!;
-    setPhase('importing');
-    setProgress(0);
-    try {
-      await data.fullLoad(key, store, setProgress);
-      await data.refreshRecent(key, store);
-    } catch (e) {
-      if (e instanceof FmError && (e.status === 401 || e.status === 403)) setError('invalid_key');
-    }
-    bump();
-    setPhase('ready');
-  }, []);
 
   const start = useCallback(async () => {
     // Invite and owner links arrive in the URL fragment, which browsers never send to any server.
@@ -165,8 +188,13 @@ function App() {
           else j = j.map((x) => (x.code === code ? { ...x, info } : x));
           await saveJoined(j);
           localStorage.setItem('fl.league', code);
-        } catch {
-          setNotice('That invite link is not valid any more. Ask for a new one.');
+          setLeagueKeyState(code);
+        } catch (e) {
+          setNotice(
+            e instanceof ApiError && e.status === 404
+              ? 'That invite link is not valid any more. Ask your friend for a new one.'
+              : "Couldn't open the invite link. Check your connection and open it again.",
+          );
         }
         history.replaceState(null, '', '/#/');
       } else if (h.startsWith('owner/')) {
@@ -206,7 +234,7 @@ function App() {
 
     keyRef.current = await data.loadKey();
     // Everyone with a key also gets the site's main league as a tab (guests choose it on the start page).
-    if (keyRef.current && !j.some((x) => x.code === 'public')) {
+    if (keyRef.current && !j.some((x) => x.code === 'public') && !localStorage.getItem('fl.leftPublic')) {
       const info = await api.league('public').catch(() => null);
       if (info) j = [...j, { code: 'public', info, personId: null }];
     }
@@ -216,13 +244,14 @@ function App() {
     storeRef.current = keyRef.current ? await data.loadStore() : null;
     api.ping('visit');
     if (keyRef.current && storeRef.current) {
-      if (!storeRef.current.fullAt) return importAll();
+      if (!storeRef.current.fullAt) return exclusive(() => importAll());
       bump();
       setPhase('ready');
       sync(!!o);
       return;
     }
-    if (j.some((x) => x.personId) || localStorage.getItem('fl.spectator') || h.startsWith('join/')) {
+    // Ready if you picked someone, chose to look around, or hold an invite link (its own find-yourself page).
+    if (j.some((x) => x.personId || x.asked || x.code !== 'public')) {
       if (h.startsWith('join/')) api.ping('guest');
       return setPhase('ready');
     }
@@ -259,7 +288,8 @@ function App() {
   }, [phase, owner, sync]);
 
   const connect = useCallback(
-    async (key: string) => {
+    async (key: string) =>
+      exclusive(async () => {
       const store = await data.connect(key); // throws FmError on a bad key
       keyRef.current = key;
       storeRef.current = store;
@@ -267,13 +297,13 @@ function App() {
       setError(null);
       // With a key you race your own favorites, and keep the main league as a second tab.
       const cur = await loadJoined();
-      if (!cur.some((x) => x.code === 'public')) {
+      if (!cur.some((x) => x.code === 'public') && !localStorage.getItem('fl.leftPublic')) {
         const info = await api.league('public').catch(() => null);
         if (info) await setJoined([...cur, { code: 'public', info, personId: null }]);
       }
       if (!store.fullAt) await importAll();
       else bump();
-    },
+      }),
     [importAll],
   );
 
@@ -295,13 +325,13 @@ function App() {
   }, [version, prefs]);
 
   // Keep your invite link's member list in step with your favorites (the owner's is kept by the server).
-  const favKey = member?.favorites.join(',') ?? '';
+  const favKey = member ? `${member.favorites.join(',')}|${member.user.tz}|${prefs.weekStart}` : '';
   useEffect(() => {
     if (!member || !favKey) return;
     loadMyInvite().then((inv) => {
       if (!inv?.manage || localStorage.getItem('fl.invSync') === favKey) return;
       api
-        .updateInvite(inv.manage, shortName(member.user.name), member.favorites)
+        .updateInvite(inv.manage, shortName(member.user.name), member.favorites, member.user.tz, prefs.weekStart)
         .then(() => localStorage.setItem('fl.invSync', favKey))
         .catch((e) => {
           if (e instanceof ApiError && e.status === 404) saveMyInvite(null);
@@ -309,7 +339,7 @@ function App() {
     });
   }, [favKey]);
 
-  const guest = !member && joined.length ? joined.find((x) => x.code === localStorage.getItem('fl.league')) ?? joined[0] : null;
+  const guest = !member && joined.length ? joined.find((x) => x.code === leagueKey) ?? joined[0] : null;
 
   const leagues: League[] = useMemo(() => {
     const out: League[] = [];
@@ -360,6 +390,12 @@ function App() {
       location.reload();
     },
     setOwner,
+    setSpectator: (on) => {
+      if (!guest) return;
+      setJoined(joined.map((j) => (j.code === guest.code ? { ...j, personId: on ? null : j.personId, asked: on } : j)));
+    },
+    leagueKey,
+    setLeagueKey,
   };
 
   if (phase === 'loading')
@@ -368,9 +404,11 @@ function App() {
         <div class="loader" />
       </div>
     );
-  if (route === 'privacy') return <Frame ctx={null} route={route} page={<PrivacyPage />} />;
-  if (route === 'verify') return <Frame ctx={null} route={route} page={<VerifyPage />} />;
-  if (route === 'contact') return <Frame ctx={null} route={route} page={<ContactPage ctx={ctx} />} />;
+  // Info pages keep the normal menu when you're using the site, plus a Back link at the top.
+  const infoCtx = phase === 'ready' ? ctx : null;
+  if (route === 'privacy') return <Frame ctx={infoCtx} route={route} page={<PrivacyPage />} />;
+  if (route === 'verify') return <Frame ctx={infoCtx} route={route} page={<VerifyPage />} />;
+  if (route === 'contact') return <Frame ctx={infoCtx} route={route} page={<ContactPage ctx={ctx} />} />;
   // The owner area works from anywhere, even before you pick yourself or add a key.
   if (route === 'usage' && owner && phase !== 'ready') return <Frame ctx={null} route={route} page={<UsagePage />} />;
   if (phase === 'landing') return <Landing notice={notice} ctx={ctx} onReady={() => setPhase('ready')} />;
@@ -390,7 +428,7 @@ function App() {
       </div>
     );
 
-  if (!member && guest && !guest.personId && !localStorage.getItem('fl.spectator') && route !== 'settings')
+  if (!member && guest && !guest.personId && !guest.asked && route !== 'settings')
     return <FindYourself ctx={ctx} league={guest} />;
 
   const goalOn = !!member && prefs.goalEnabled;
@@ -410,10 +448,28 @@ function App() {
     ) : (
       <BoardPage ctx={ctx} />
     );
-  return <Frame ctx={ctx} route={route} page={page} />;
+  return <Frame ctx={ctx} route={route} page={page} notice={notice} onDismiss={() => setNotice(null)} />;
 }
 
-function Frame({ ctx, route, page }: { ctx: Ctx | null; route: string; page: preact.ComponentChildren }) {
+/** Back to wherever you came from on this site (the hash routes are real history entries); the table otherwise. */
+function goBack() {
+  if (history.length > 1 && sessionStorage.getItem('fl.nav')) history.back();
+  else location.hash = '#/';
+}
+
+function Frame({
+  ctx,
+  route,
+  page,
+  notice,
+  onDismiss,
+}: {
+  ctx: Ctx | null;
+  route: string;
+  page: preact.ComponentChildren;
+  notice?: string | null;
+  onDismiss?: () => void;
+}) {
   const r = ['stats', 'goal', 'me', 'settings', 'usage', 'privacy', 'verify', 'awards', 'contact'].includes(route) ? route : 'board';
   const link = (to: string, label: string) => (
     <a href={`#/${to === 'board' ? '' : to}`} class={r === to ? 'on' : ''}>
@@ -440,6 +496,28 @@ function Frame({ ctx, route, page }: { ctx: Ctx | null; route: string; page: pre
         )}
         {member?.user.photoUrl ? <img class="avatar" src={member.user.photoUrl} alt="" referrerpolicy="no-referrer" /> : null}
       </header>
+      {['privacy', 'verify', 'contact', 'usage'].includes(route) && (
+        <button class="back" onClick={goBack}>
+          ← Back
+        </button>
+      )}
+      {notice && (
+        <div class="err">
+          {notice}{' '}
+          <button class="linkish" onClick={onDismiss}>
+            OK
+          </button>
+        </div>
+      )}
+      {ctx?.error === 'import_failed' && (
+        <div class="err">
+          Your history didn't finish loading from Focusmate (busy or offline). It retries every minute, or{' '}
+          <button class="linkish" onClick={() => location.reload()}>
+            try again now
+          </button>
+          .
+        </div>
+      )}
       {ctx?.error === 'invalid_key' && (
         <div class="err">
           Focusmate no longer accepts the key saved on this device, so your stats are not updating. <a href="#/settings">Paste a new key</a>.
@@ -453,7 +531,7 @@ function Frame({ ctx, route, page }: { ctx: Ctx | null; route: string; page: pre
             {ctx.syncing ? 'Checking Focusmate…' : member ? `Live · checked ${timeAgo(member.lastSync)}` : 'Live · updates every minute'}
           </span>
         ) : (
-          <a href="#/">← Back</a>
+          <span>Free volunteer project</span>
         )}
         <span>
           Free volunteer project · <a href="#/contact">Contact</a> · <a href="#/privacy">Privacy</a> · <a href="#/verify">Verify</a> · Not affiliated with Focusmate

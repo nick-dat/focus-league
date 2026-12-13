@@ -269,15 +269,18 @@ app.post('/api/invite', rateLimit('RL_AUTH'), async (c) => {
 });
 
 app.put('/api/invite', rateLimit('RL_MEMBER'), async (c) => {
-  const b = await body<{ manage: unknown; ownerName: unknown; ids: unknown }>(c);
+  const b = await body<{ manage: unknown; ownerName: unknown; ids: unknown; tz: unknown; weekStart: unknown }>(c);
   const ids = cleanIds(b.ids);
   const ownerName = cleanName(b.ownerName);
+  const tz = validTz(b.tz) ? b.tz : null;
+  const ws = [0, 1, 6].includes(b.weekStart as number) ? (b.weekStart as number) : null;
   if (!ids || !ownerName || typeof b.manage !== 'string' || b.manage.length > 64) return c.json({ error: 'bad_request' }, 400);
   const r = await c.env.DB.prepare(
-    `UPDATE invites SET ids = ?1, owner_name = COALESCE((SELECT name FROM people WHERE id = invites.owner_id AND name != ''), ?2), updated_at = ?3
+    `UPDATE invites SET ids = ?1, owner_name = COALESCE((SELECT name FROM people WHERE id = invites.owner_id AND name != ''), ?2), updated_at = ?3,
+            tz = COALESCE(?5, tz), week_start = COALESCE(?6, week_start)
      WHERE manage_hash = ?4 AND json_array_length(?1) > 0 AND EXISTS (SELECT 1 FROM json_each(?1) WHERE value = invites.owner_id)`,
   )
-    .bind(JSON.stringify(ids), ownerName, Date.now(), await sha256(b.manage))
+    .bind(JSON.stringify(ids), ownerName, Date.now(), await sha256(b.manage), tz, ws)
     .run();
   return r.meta.changes ? c.json({ ok: true }) : c.json({ error: 'invalid_link' }, 404);
 });

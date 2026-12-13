@@ -31,6 +31,7 @@ export interface Joined {
   code: string;
   info: LeagueInfo;
   personId: string | null; // guests: who they play as
+  asked?: boolean; // the guest already answered "who are you?" (picked someone or chose to look around)
 }
 
 /** Your own invite link (code + the manage token only this device holds; null for the site owner's link). */

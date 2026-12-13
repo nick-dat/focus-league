@@ -38,7 +38,8 @@ function InviteSection({ ctx }: { ctx: Ctx }) {
       setInv(next);
       api.ping('invite');
     } catch (e) {
-      setErr(e instanceof Error ? e.message : 'Could not create a link.');
+      const m = e instanceof Error ? e.message : '';
+      setErr(m.length > 20 ? m : "Couldn't create a link right now. Check your connection and try again.");
     } finally {
       setBusy(false);
     }
@@ -58,9 +59,13 @@ function InviteSection({ ctx }: { ctx: Ctx }) {
   };
   const copy = async () => {
     if (!inv) return;
-    await navigator.clipboard.writeText(linkFor(inv.code)).catch(() => {});
-    setCopied(true);
-    setTimeout(() => setCopied(false), 1500);
+    try {
+      await navigator.clipboard.writeText(linkFor(inv.code));
+      setCopied(true);
+      setTimeout(() => setCopied(false), 1500);
+    } catch {
+      setErr("Couldn't copy automatically. Select the link and copy it.");
+    }
   };
 
   return (
@@ -84,11 +89,16 @@ function InviteSection({ ctx }: { ctx: Ctx }) {
             <button class="btn quiet" style={{ flex: '0 0 auto' }} disabled={busy} onClick={create}>
               New link
             </button>
-            <button class="btn danger" style={{ flex: '0 0 auto' }} disabled={busy} onClick={off}>
-              Turn off
-            </button>
+            {ctx.owner?.id === m.user.id ? null : (
+              <button class="btn danger" style={{ flex: '0 0 auto' }} disabled={busy} onClick={off}>
+                Turn off
+              </button>
+            )}
           </div>
-          <p class="hint">"New link" stops the old one working. Everyone who joined with it needs the new one.</p>
+          <p class="hint">
+            "New link" stops the old one working. Everyone who joined with it needs the new one.
+            {ctx.owner?.id === m.user.id ? ' Your league is also the main table everyone sees, so it can only be replaced, not turned off.' : ''}
+          </p>
         </>
       ) : inv === null ? (
         <button class="btn solid" disabled={busy} onClick={create}>
@@ -119,6 +129,7 @@ function MemberSettings({ ctx }: { ctx: Ctx }) {
       goalTarget: Math.max(1, Math.round(form.goalTarget) || 1),
       dailySessions: Math.min(48, Math.max(1, Math.round(form.dailySessions) || 1)),
       dailyMinutes: Math.max(5, Math.round(form.dailyMinutes) || 5),
+      goalDate: /^\d{4}-\d{2}-\d{2}$/.test(form.goalDate) ? form.goalDate : ctx.prefs.goalDate,
     });
     setSaved(true);
   };
@@ -195,8 +206,8 @@ function GuestSettings({ ctx }: { ctx: Ctx }) {
   const g = ctx.guest;
   const pickAgain = async () => {
     if (!g) return;
-    localStorage.removeItem('fl.spectator');
-    await ctx.setJoined(ctx.joined.map((j) => (j.code === g.code ? { ...j, personId: null } : j)));
+    ctx.setSpectator(false);
+    await ctx.setJoined(ctx.joined.map((j) => (j.code === g.code ? { ...j, personId: null, asked: false } : j)));
     location.hash = '#/';
   };
   return (
@@ -227,6 +238,7 @@ function GuestSettings({ ctx }: { ctx: Ctx }) {
 
 function Leagues({ ctx }: { ctx: Ctx }) {
   const leave = async (code: string) => {
+    if (code === 'public') localStorage.setItem('fl.leftPublic', '1');
     await ctx.setJoined(ctx.joined.filter((j) => j.code !== code));
     if (!ctx.member && ctx.joined.length <= 1) await ctx.forget();
   };
@@ -240,7 +252,7 @@ function Leagues({ ctx }: { ctx: Ctx }) {
           <li>
             <div class="row" style={{ alignItems: 'center', padding: '10px 4px', borderBottom: '1px solid var(--rule-2)' }}>
               <span>
-                <b>{possessive(j.info.ownerName)} league</b> <span class="muted">· {j.info.ids.length} people</span>
+                <b>{possessive(j.info.ownerName)} league</b> <span class="muted">· {j.info.ids.length === 1 ? '1 person' : `${j.info.ids.length} people`}</span>
               </span>
               <button class="btn quiet" style={{ flex: '0 0 auto' }} onClick={() => leave(j.code)}>
                 Leave

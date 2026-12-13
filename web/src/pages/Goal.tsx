@@ -1,3 +1,4 @@
+import { plural } from '../util';
 import { useMemo } from 'preact/hooks';
 import type { Ctx } from '../main';
 import { GoalChart } from '../components/charts';
@@ -29,7 +30,7 @@ export function GoalPage({ ctx }: { ctx: Ctx }) {
           <div style={{ fontSize: 17 }}>
             of <b>{g.target.toLocaleString()}</b> sessions · {pct.toFixed(1)}%
           </div>
-          <div class="muted small">{reached ? 'Goal reached. Set a new one in Settings.' : `${(g.target - g.current).toLocaleString()} to go in ${g.daysLeft} days`}</div>
+          <div class="muted small">{reached ? 'Goal reached. Set a new one in Settings.' : `${(g.target - g.current).toLocaleString()} to go in ${plural(g.daysLeft, 'day')}`}</div>
         </div>
       </div>
       <div class={`meter ${reached ? 'done' : ''}`} style={{ marginTop: 16 }}>
@@ -77,13 +78,13 @@ export function GoalPage({ ctx }: { ctx: Ctx }) {
         <div class="section-head">
           <h2>Today</h2>
           <span class="small muted">
-            {st.dailySessions} sessions or {st.dailyMinutes} minutes
+            {plural(st.dailySessions, 'session')} or {st.dailyMinutes} minutes
           </span>
         </div>
         <div class="row" style={{ gap: 24 }}>
           <div>
             <div class="small" style={{ marginBottom: 6 }}>
-              <b>{g.todaySessions}</b> / {st.dailySessions} sessions
+              <b>{g.todaySessions}</b> / {plural(st.dailySessions, 'session')}
             </div>
             <div class={`meter ${g.todaySessions >= st.dailySessions ? 'done' : ''}`}>
               <div style={{ width: `${Math.min(100, (g.todaySessions / st.dailySessions) * 100)}%` }} />

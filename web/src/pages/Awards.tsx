@@ -5,6 +5,7 @@ import { api } from '../api';
 import type { Ctx, League } from '../main';
 import { byDay, streaks } from '../stats';
 import { ordinal, plural } from '../util';
+import { loadMyInvite, possessive } from '../prefs';
 import { useBoard } from './Board';
 
 interface Hist {
@@ -30,7 +31,19 @@ const periodText = (r: HistoryRow) =>
 export function AwardsPage({ ctx }: { ctx: Ctx }) {
   const m = ctx.member;
   const meId = m ? m.user.id : ctx.guest?.personId ?? null;
-  const shared = ctx.leagues.filter((l) => l.key !== 'fav' && l.ids.includes(meId ?? ''));
+  // Shared leagues you're in, including your own invite-link league (the server records their results).
+  const [myCode, setMyCode] = useState<string | null>(null);
+  useEffect(() => {
+    loadMyInvite().then((i) => setMyCode(i?.code ?? null));
+  }, []);
+  const shared: League[] = [
+    ...ctx.joined
+      .filter((j) => j.info.ids.includes(meId ?? ''))
+      .map((j) => ({ key: j.code, title: `${possessive(j.info.ownerName)} league`, ids: j.info.ids, meId })),
+    ...(m && myCode && !ctx.joined.some((j) => j.code === myCode)
+      ? [{ key: myCode, title: 'Your league', ids: m.favorites, meId: m.user.id }]
+      : []),
+  ];
   const [hist, setHist] = useState<Hist[]>([]);
   const [miles, setMiles] = useState<{ n: number; ts: number }[]>([]);
   const [showAll, setShowAll] = useState(false);
@@ -83,7 +96,8 @@ export function AwardsPage({ ctx }: { ctx: Ctx }) {
 
     const firstWin = (p: HistoryRow['period']) => {
       const w = wins(p);
-      return w.length ? `first: ${periodText(w[w.length - 1])}` : undefined;
+      const first = [...w].sort((a, b) => (a.pkey < b.pkey ? -1 : 1))[0];
+      return first ? `first: ${periodText(first)}` : undefined;
     };
     const dayWins = wins('day').length;
     const weekKeys = wins('week').map((r) => r.pkey).sort();
@@ -95,7 +109,7 @@ export function AwardsPage({ ctx }: { ctx: Ctx }) {
       { group: 'Titles', title: 'Week winner', desc: 'Finish first in a week', done: wins('week').length > 0, when: firstWin('week') },
       { group: 'Titles', title: 'Back to back', desc: 'Win two weeks in a row', done: backToBack },
       { group: 'Titles', title: 'Month winner', desc: 'Finish first in a month', done: wins('month').length > 0, when: firstWin('month') },
-      { group: 'Titles', title: 'On the podium', desc: 'Finish top 3 on a day, week or month', done: podiums.length > 0, when: podiums.length ? `first: ${periodText(podiums[podiums.length - 1])}` : undefined },
+      { group: 'Titles', title: 'On the podium', desc: 'Finish top 3 on a day, week or month', done: podiums.length > 0, when: podiums.length ? `first: ${periodText([...podiums].sort((a, b) => (a.pkey < b.pkey ? -1 : 1))[0])}` : undefined },
     );
 
     // Big days and weeks: from your sessions (with a key) or from recorded results (public counts).

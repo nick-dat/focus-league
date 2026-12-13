@@ -19,7 +19,7 @@ export function Promise_() {
           Focusmate's API is <b>read-only</b>: the key can't book, cancel, message or change anything.
         </li>
         <li>
-          Don't take our word for it: <a href="#/verify">check it yourself in one minute</a>, or read the <a href="#/privacy">privacy details</a>.
+          Don't take our word for it: see <a href="#/verify">how you can trust it</a>, or read <a href="#/privacy">privacy in plain words</a>.
         </li>
       </ul>
     </div>
@@ -84,16 +84,18 @@ export function ConnectForm({ ctx, onDone, cta = 'Connect' }: { ctx: Ctx; onDone
 
 export function Landing({ ctx, notice, onReady }: { ctx: Ctx; notice: string | null; onReady: () => void }) {
   const [info, setInfo] = useState<LeagueInfo | null>(null);
+  const [failed, setFailed] = useState(false);
   const [showKey, setShowKey] = useState(false);
-  useEffect(() => {
-    api.league('public').then(setInfo).catch(() => {});
-  }, []);
+  const loadInfo = () => {
+    setFailed(false);
+    api.league('public').then(setInfo).catch(() => setFailed(true));
+  };
+  useEffect(loadInfo, []);
   const join = async (personId: string | null) => {
     if (!info) return;
-    await ctx.setJoined([...ctx.joined.filter((j) => j.code !== 'public'), { code: 'public', info, personId }]);
-    localStorage.setItem('fl.league', 'public');
+    await ctx.setJoined([...ctx.joined.filter((j) => j.code !== 'public'), { code: 'public', info, personId, asked: true }]);
+    ctx.setLeagueKey('public');
     if (personId) api.ping('pick', personId);
-    else localStorage.setItem('fl.spectator', '1');
     api.ping('guest');
     onReady();
   };
@@ -127,9 +129,19 @@ export function Landing({ ctx, notice, onReady }: { ctx: Ctx; notice: string | n
             <p class="muted" style={{ margin: '6px 0 12px' }}>
               {info
                 ? `The main table is ${possessive(info.ownerName)} league: ${info.ids.length} people. Type your Focusmate name and pick yourself. That's it.`
-                : 'Loading the main table…'}
+                : failed
+                  ? "Couldn't load the main table."
+                  : 'Loading the main table…'}
+              {failed && (
+                <>
+                  {' '}
+                  <button class="linkish" onClick={loadInfo}>
+                    Try again
+                  </button>
+                </>
+              )}
             </p>
-            {info && <NamePicker ctx={ctx} info={info} onPick={join} />}
+            {info && <NamePicker ctx={ctx} info={info} onPick={join} hint="Not one of them? Look around anyway, or add your key below to race your own favorites." />}
             {info && (
               <button class="linkish" style={{ marginTop: 12 }} onClick={() => join(null)}>
                 Not on it? Just look around
@@ -165,8 +177,7 @@ export function Landing({ ctx, notice, onReady }: { ctx: Ctx; notice: string | n
             )}
             {!showKey && (
               <p class="hint" style={{ marginTop: 10 }}>
-                Safe by design: your key is saved only in your browser and sent only to Focusmate. <a href="#/privacy">How</a> ·{' '}
-                <a href="#/verify">check it yourself</a>
+                Safe by design: your key is saved only in your browser and sent only to Focusmate. <a href="#/verify">How we guarantee it</a>
               </p>
             )}
           </div>

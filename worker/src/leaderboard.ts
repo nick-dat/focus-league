@@ -112,7 +112,6 @@ async function computeBoard(env: Env, q: BoardQuery): Promise<BoardResponse> {
 
   const raws = (await env.DB.prepare(SQL).bind(ids, eff('today'), eff('week'), eff('month'), now - DAY).all<Raw>()).results;
   const known = raws.filter((r) => r.status === 'ok' && r.total != null);
-  const missing = raws.filter((r) => r.status === 'missing').length;
 
   // Base for a period = last count at/before its (effective) start; someone tracked later starts from their first count.
   const since = (r: Raw, b: number | null) => {
@@ -165,6 +164,13 @@ async function computeBoard(env: Env, q: BoardQuery): Promise<BoardResponse> {
   });
   rows.sort((a, b) => (a.rank ?? 1e9) - (b.rank ?? 1e9) || b.value - a.value || a.name.localeCompare(b.name));
 
+  // Still being added: ids not looked up yet (removed people and unknown ids don't count).
+  const waiting = await env.DB.prepare(
+    `SELECT COUNT(*) AS n FROM json_each(?1) j LEFT JOIN people p ON p.id = j.value
+     WHERE (p.id IS NULL OR p.status = 'new') AND j.value NOT IN (SELECT person_id FROM hidden)`,
+  )
+    .bind(ids)
+    .first<{ n: number }>();
   const sweep = await getMeta(env, 'last_sweep');
   return {
     period: q.period,
@@ -172,6 +178,6 @@ async function computeBoard(env: Env, q: BoardQuery): Promise<BoardResponse> {
     trackingSince: q.period !== 'all' && tracked - 1 > starts[q.period] ? tracked : null,
     rows,
     checkedAt: sweep ? Number(sweep) : null,
-    pending: Math.max(0, q.ids.length - known.length - missing),
+    pending: waiting?.n ?? 0,
   };
 }

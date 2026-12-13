@@ -42,6 +42,18 @@ Live: https://focus-league.focus-league.workers.dev
 Open a private window, go to the site and paste your key. You see exactly what anyone else sees, because
 nothing is account-specific on the server. To see the guest view, open your invite link in a private window.
 
+## Updating safely (nothing is ever lost)
+- `npm run deploy` does four things in order:
+  1. saves a full copy of the production database to `backups/`;
+  2. builds the site, and refuses to continue if it is a test build;
+  3. applies new database migrations;
+  4. publishes.
+- Deploys replace only the code. The database (D1) is separate and keeps all data across deploys. Cloudflare also keeps
+  7 days of point-in-time restore (`wrangler d1 time-travel`).
+- Migrations only ever **add** tables or columns. Never drop or rename something the live site still reads.
+- People's keys, sessions and settings live in their own browsers, so deploys can't touch them.
+- To restore from a backup: `npx wrangler d1 execute focus_league --remote --file backups/<file>.sql`.
+
 ## Commands
 ```
 npm run build                 # build the web app into dist/

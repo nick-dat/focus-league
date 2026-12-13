@@ -7,18 +7,21 @@ import { possessive } from '../prefs';
 import { plural } from '../util';
 
 /** Type your Focusmate name, pick yourself. Works without a key: the list is the league's public counts. */
-export function NamePicker({ ctx, info, onPick }: { ctx: Ctx; info: LeagueInfo; onPick: (id: string) => void }) {
-  const [rows, setRows] = useState<BoardRow[]>([]);
+export function NamePicker({ ctx, info, onPick, hint }: { ctx: Ctx; info: LeagueInfo; onPick: (id: string) => void; hint?: string }) {
+  const [rows, setRows] = useState<BoardRow[] | null>(null);
+  const [failed, setFailed] = useState(false);
   const [q, setQ] = useState('');
-  useEffect(() => {
+  const load = () => {
+    setFailed(false);
     api
       .board(info.ids, 'all', ctx.tz, ctx.prefs.weekStart)
       .then((b) => setRows(b.rows))
-      .catch(() => {});
-  }, [info.ids.join(',')]);
+      .catch(() => setFailed(true));
+  };
+  useEffect(load, [info.ids.join(',')]);
   const matches = useMemo(() => {
     const s = q.trim().toLowerCase();
-    if (s.length < 2) return [];
+    if (s.length < 2 || !rows) return [];
     return rows.filter((r) => r.name.toLowerCase().includes(s)).slice(0, 8);
   }, [q, rows]);
   return (
@@ -42,10 +45,18 @@ export function NamePicker({ ctx, info, onPick }: { ctx: Ctx; info: LeagueInfo; 
           ))}
         </ul>
       )}
-      {q.trim().length >= 2 && matches.length === 0 && rows.length > 0 && (
+      {failed && (
+        <p class="err">
+          Couldn't load the names.{' '}
+          <button class="linkish" onClick={load}>
+            Try again
+          </button>
+        </p>
+      )}
+      {!rows && !failed && q.trim().length >= 2 && <p class="muted">Loading names…</p>}
+      {q.trim().length >= 2 && matches.length === 0 && rows && rows.length > 0 && (
         <p class="muted">
-          No one by that name here. This league is {possessive(info.ownerName)} {info.ids.length} Focusmate favorites. If you're not one of
-          them, look around anyway, or add your key below to race your own favorites.
+          No one by that name here. This league is {possessive(info.ownerName)} Focusmate favorites. {hint ?? ''}
         </p>
       )}
     </>
@@ -56,9 +67,9 @@ export function NamePicker({ ctx, info, onPick }: { ctx: Ctx; info: LeagueInfo; 
 export function FindYourself({ ctx, league }: { ctx: Ctx; league: Joined }) {
   const pick = async (id: string | null) => {
     if (id) {
-      await ctx.setJoined(ctx.joined.map((j) => (j.code === league.code ? { ...j, personId: id } : j)));
+      await ctx.setJoined(ctx.joined.map((j) => (j.code === league.code ? { ...j, personId: id, asked: true } : j)));
       api.ping('pick', id);
-    } else localStorage.setItem('fl.spectator', '1');
+    } else ctx.setSpectator(true);
     location.hash = '#/';
   };
   return (
@@ -73,11 +84,14 @@ export function FindYourself({ ctx, league }: { ctx: Ctx; league: Joined }) {
         <div class="label">You're invited to {possessive(league.info.ownerName)} league</div>
         <h1 class="display">Find yourself on the table.</h1>
         <p class="lede">Type your Focusmate name and pick yourself. No sign-up and no key needed.</p>
-        <NamePicker ctx={ctx} info={league.info} onPick={pick} />
+        <NamePicker ctx={ctx} info={league.info} onPick={pick} hint="If you're not one of them, just look around." />
         <div class="choice">
           <button class="btn quiet" onClick={() => pick(null)}>
             Just look around
           </button>
+          <p class="hint" style={{ marginTop: 12 }}>
+            Want your own league of your favorites, too? After looking around, add your Focusmate key (optional) in Settings.
+          </p>
         </div>
       </div>
     </div>

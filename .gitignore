@@ -8,3 +8,4 @@ dist-test
 screenshots/
 PLAN-*.md
 .claude/
+backups/

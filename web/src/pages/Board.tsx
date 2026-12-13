@@ -3,7 +3,7 @@ import type { BoardResponse, BoardRow, Period } from '../../../shared/types';
 import { api } from '../api';
 import type { Ctx, League } from '../main';
 import { shortName } from '../prefs';
-import { PERIOD_TAB, PERIOD_WORD, plural, timeAgo } from '../util';
+import { PERIOD_TAB, PERIOD_WORD, ordinal, plural, timeAgo } from '../util';
 
 const PERIODS: Period[] = ['today', 'week', 'month', 'all'];
 
@@ -22,10 +22,11 @@ function Move({ row }: { row: BoardRow }) {
 }
 
 export function useBoard(ctx: Ctx, league: League | undefined, period: Period) {
-  const [board, setBoard] = useState<BoardResponse | null>(null);
+  const [got, setGot] = useState<{ key: string; board: BoardResponse } | null>(null);
   const [loading, setLoading] = useState(true);
   const [failed, setFailed] = useState(false);
   const ids = league?.ids.join(',') ?? '';
+  const key = `${league?.key}|${ids}|${period}|${ctx.tz}|${ctx.prefs.weekStart}`;
   useEffect(() => {
     if (!league || !league.ids.length) return setLoading(false);
     let alive = true;
@@ -34,7 +35,7 @@ export function useBoard(ctx: Ctx, league: League | undefined, period: Period) {
       .board(league.ids, period, ctx.tz, ctx.prefs.weekStart)
       .then((b) => {
         if (!alive) return;
-        setBoard(b);
+        setGot({ key, board: b });
         setFailed(false);
       })
       .catch(() => alive && setFailed(true))
@@ -42,18 +43,19 @@ export function useBoard(ctx: Ctx, league: League | undefined, period: Period) {
     return () => {
       alive = false;
     };
-  }, [ids, period, ctx.tick, ctx.tz, ctx.prefs.weekStart]);
-  return { board, loading, failed };
+  }, [key, ctx.tick]);
+  // Never show the previous league's or period's table as if it were this one.
+  const board = got && got.key === key ? got.board : null;
+  return { board, loading: loading || !board, failed };
 }
 
 export function BoardPage({ ctx }: { ctx: Ctx }) {
   const [period, setPeriod] = useState<Period>(() => (PERIODS.includes(localStorage.getItem('fl.period') as Period) ? (localStorage.getItem('fl.period') as Period) : 'week'));
-  const [leagueKey, setLeagueKey] = useState<string>(() => localStorage.getItem('fl.league') || 'fav');
+
   const [showTies, setShowTies] = useState(false);
-  const league = ctx.leagues.find((l) => l.key === leagueKey) ?? ctx.leagues[0];
+  const league = ctx.leagues.find((l) => l.key === ctx.leagueKey) ?? ctx.leagues[0];
   useEffect(() => {
     localStorage.setItem('fl.period', period);
-    if (league) localStorage.setItem('fl.league', league.key);
   }, [period, league?.key]);
   const { board, loading, failed } = useBoard(ctx, league, period);
 
@@ -81,46 +83,62 @@ export function BoardPage({ ctx }: { ctx: Ctx }) {
     <div>
       {/* ---------- where you stand ---------- */}
       {me && me.rank != null ? (
-        <section class="hero" aria-label="Your place">
-          <div class="label">
-            Your place {word} · {league.title}
+        <section class={`place-card ${me.rank === 1 ? 'first' : ''}`} aria-label="Your place">
+          <div class="pc-top">
+            <span>Your place {word}</span>
+            <span>{league.title}</span>
           </div>
-          <div class="place">
-            <span class="big">{me.rank}</span>
-            <span class="of">of {ranked.length}</span>
+          <div class="pc-main">
+            <div class="pc-rank">
+              {me.rank}
+              <sup>{ordinal(me.rank)}</sup>
+            </div>
+            <div class="pc-of">
+              of {ranked.length}
+              <small>{me.rank === 1 ? 'You lead the table' : me.rank <= 3 ? 'On the podium' : `${ranked.length - me.rank} behind you`}</small>
+            </div>
           </div>
-          <div class="line">
+          {ranked.length > 1 && (
+            <div class="pc-ladder" aria-hidden="true">
+              <span class="end">{ranked.length}{ordinal(ranked.length)}</span>
+              <div class="track">
+                <div class="fill" style={{ width: `${((ranked.length - me.rank) / (ranked.length - 1)) * 100}%` }} />
+                <i style={{ left: `${((ranked.length - me.rank) / (ranked.length - 1)) * 100}%` }} />
+              </div>
+              <span class="end">1st</span>
+            </div>
+          )}
+          <div class="pc-chips">
             <span>
               <b>{plural(me.value, 'session')}</b> {period === 'all' ? 'in total' : word}
             </span>
             {above ? (
               <span class="hot">
-                {above.value - me.value + 1} more to pass {shortName(above.name)}
+                <b>{above.value - me.value + 1}</b> more to pass {shortName(above.name)}
               </span>
             ) : (
               <span class="hot">You lead the table</span>
             )}
-            {move !== 0 && (
-              <span class={move > 0 ? 'up' : 'down'}>
-                {move > 0 ? `▲ up ${move}` : `▼ down ${-move}`} since yesterday
-              </span>
-            )}
+            {move !== 0 && <span>{move > 0 ? `▲ up ${move}` : `▼ down ${-move}`} since yesterday</span>}
             {period !== 'today' && me.today != null && me.today > 0 && <span>+{me.today} today</span>}
           </div>
         </section>
       ) : me ? (
-        <section class="hero" aria-label="Your place">
-          <div class="label">
-            Your place {word} · {league.title}
+        <section class="place-card waiting" aria-label="Your place">
+          <div class="pc-top">
+            <span>Your place {word}</span>
+            <span>{league.title}</span>
           </div>
-          <div class="place">
-            <span class="none">Not on the table yet</span>
-          </div>
-          <div class="line">
+          <div class="pc-none">Not on the table yet</div>
+          <div class="pc-chips">
             <span>
               Complete a session to get on {period === 'today' ? "today's" : period === 'all' ? 'the' : `${word}'s`} table.
-              {leader ? ` ${shortName(leader.name)} leads with ${plural(leader.value, 'session')}.` : ''}
             </span>
+            {leader && (
+              <span>
+                {shortName(leader.name)} leads with <b>{plural(leader.value, 'session')}</b>
+              </span>
+            )}
           </div>
         </section>
       ) : (
@@ -129,6 +147,11 @@ export function BoardPage({ ctx }: { ctx: Ctx }) {
           {ctx.guest && !ctx.guest.personId && (
             <p class="lede" style={{ marginBottom: 0 }}>
               <a href="#/settings">Pick yourself</a> to see your place.
+            </p>
+          )}
+          {meId && board && !ctx.member && (
+            <p class="lede" style={{ marginBottom: 0 }}>
+              You're not on this table any more. <a href="#/settings">Pick yourself again</a>.
             </p>
           )}
         </section>
@@ -147,7 +170,7 @@ export function BoardPage({ ctx }: { ctx: Ctx }) {
         {ctx.leagues.length > 1 && (
           <div class="tabs" role="tablist" aria-label="League">
             {ctx.leagues.map((l) => (
-              <button role="tab" aria-selected={l.key === league.key} class={l.key === league.key ? 'on' : ''} onClick={() => setLeagueKey(l.key)}>
+              <button role="tab" aria-selected={l.key === league.key} class={l.key === league.key ? 'on' : ''} onClick={() => ctx.setLeagueKey(l.key)}>
                 {l.title}
               </button>
             ))}
@@ -209,12 +232,14 @@ export function BoardPage({ ctx }: { ctx: Ctx }) {
             })}
           </tbody>
         </table>
-        {!loading && ranked.length === 0 && <p class="muted">Nobody has a session {word} yet. The first one takes the lead.</p>}
+        {board && !failed && board.pending === 0 && ranked.length === 0 && (
+          <p class="muted">Nobody has a session {period === 'all' ? 'yet' : `${word} yet`}. The first one takes the lead.</p>
+        )}
 
         {unranked.length > 0 && (
           <details class="unranked">
             <summary>
-              Not on the table yet ({unranked.length}) <span class="muted">· no sessions {word}</span>
+              Not on the table yet ({unranked.length}) <span class="muted">· no sessions {period === 'all' ? 'yet' : word}</span>
             </summary>
             <ul>
               {unranked.map((r) => (
@@ -226,7 +251,7 @@ export function BoardPage({ ctx }: { ctx: Ctx }) {
 
         <div class="board-foot">
           <span>
-            Counts checked {board?.checkedAt ? timeAgo(board.checkedAt) : 'soon'} · refreshed after every session end
+            {board?.checkedAt ? `Counts checked ${timeAgo(board.checkedAt)}` : 'Counts are being checked'} · refreshed after every session end
           </span>
           <button class="linkish" onClick={() => setShowTies(!showTies)} aria-expanded={showTies}>
             How are ties decided?

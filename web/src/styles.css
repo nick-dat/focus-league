@@ -270,3 +270,53 @@ h2 { font-stretch: 112%; font-weight: 750; font-size: 13px; text-transform: uppe
 .timeline .pl { font-stretch: 125%; font-weight: 850; font-size: 20px; }
 .timeline .pl.gold { color: var(--signal-ink); }
 .timeline .when { font-size: 13px; color: var(--ink-2); white-space: nowrap; }
+.big-facts { font-size: 15.5px; gap: 10px; margin-bottom: 8px; }
+.big-facts li { color: var(--ink); }
+.trust { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 12px; margin: 18px 0; }
+.trust > div { border: 1.5px solid var(--ink); padding: 14px 16px; background: var(--paper-3); }
+.trust p { margin: 6px 0 0; font-size: 14px; }
+.tech { margin-top: 18px; border-top: 1px solid var(--rule); padding-top: 12px; }
+.tech summary { cursor: pointer; font-weight: 650; }
+.tech li { margin: 6px 0; font-size: 14px; }
+.tech code { word-break: break-all; }
+
+/* ---------- your place card ---------- */
+.place-card { background: var(--signal); color: var(--ink); padding: 18px 22px 16px; margin-bottom: 24px; position: relative; overflow: hidden; }
+.place-card::after { content: ''; position: absolute; right: -40px; top: -40px; width: 180px; height: 180px; border: 22px solid rgba(255, 255, 255, 0.14); border-radius: 50%; pointer-events: none; }
+.place-card.first { background: linear-gradient(135deg, #ffb703 0%, #ff7a1a 100%); }
+.place-card.waiting { background: var(--signal-wash); border: 1.5px dashed var(--signal-ink); }
+.place-card.waiting::after { display: none; }
+.pc-top { display: flex; justify-content: space-between; gap: 12px; font-weight: 700; font-size: 14px; flex-wrap: wrap; }
+.pc-main { display: flex; align-items: flex-end; gap: 18px; margin: 4px 0 10px; position: relative; z-index: 1; }
+.pc-rank { font-stretch: 125%; font-weight: 900; font-size: 128px; line-height: 0.86; letter-spacing: -0.05em; color: var(--ink); }
+.pc-rank sup { font-size: 40px; letter-spacing: 0; vertical-align: 56px; margin-left: 4px; color: #fff; }
+.pc-of { font-stretch: 112%; font-weight: 800; font-size: 30px; line-height: 1.05; padding-bottom: 6px; }
+.pc-of small { display: block; font-stretch: 100%; font-size: 14px; font-weight: 650; margin-top: 4px; }
+.pc-none { font-stretch: 125%; font-weight: 900; font-size: 46px; line-height: 1.05; letter-spacing: -0.02em; margin: 8px 0 12px; }
+.pc-ladder { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: 10px; align-items: center; font: 700 12px var(--mono); margin-bottom: 12px; }
+.pc-ladder .track { position: relative; height: 8px; background: rgba(18, 18, 18, 0.18); }
+.pc-ladder .fill { position: absolute; left: 0; top: 0; bottom: 0; background: var(--ink); }
+.pc-ladder i { position: absolute; top: 50%; width: 18px; height: 18px; background: #fff; border: 3px solid var(--ink); transform: translate(-50%, -50%); }
+.pc-chips { display: flex; flex-wrap: wrap; gap: 8px; position: relative; z-index: 1; }
+.pc-chips > span { background: rgba(255, 255, 255, 0.92); padding: 6px 10px; font-size: 14.5px; }
+.pc-chips > span.hot { background: var(--ink); color: #fff; }
+.place-card.waiting .pc-chips > span { background: #fff; }
+@media (max-width: 640px) {
+  .place-card { padding: 14px 16px; }
+  .pc-rank { font-size: 96px; }
+  .pc-rank sup { font-size: 30px; vertical-align: 40px; }
+  .pc-of { font-size: 22px; }
+  .pc-none { font-size: 32px; }
+}
+.back { border: 0; background: none; padding: 0; margin: -14px 0 16px; cursor: pointer; font-weight: 650; font-size: 14px; color: var(--ink); text-decoration: underline; text-decoration-color: var(--signal); text-underline-offset: 3px; }
+/* Goal page hero */
+.standing { display: flex; align-items: flex-end; gap: 18px; flex-wrap: wrap; }
+.standing .pos { font-stretch: 125%; font-weight: 900; line-height: 0.9; letter-spacing: -0.04em; color: var(--signal-ink); }
+.standing .ctx { padding-bottom: 6px; }
+@media (max-width: 640px) {
+  .input, textarea.input, select.input { font-size: 16px; } /* stops iOS zooming into fields */
+  .standing .pos { font-size: 64px !important; }
+}
+/* Wide tables scroll sideways on phones instead of breaking the page */
+.section > table.data { display: block; overflow-x: auto; max-width: 100%; }
+.data td.wrap .btn { margin: 2px 0; }

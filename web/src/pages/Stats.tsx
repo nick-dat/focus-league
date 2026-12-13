@@ -61,7 +61,7 @@ export function StatsPage({ ctx }: { ctx: Ctx }) {
             {td?.sessions ?? 0}
             <small>{td?.minutes ?? 0} min</small>
           </div>
-          <div class="d">{goalOn ? `goal ${st.dailySessions} sessions or ${st.dailyMinutes} min` : 'completed sessions'}</div>
+          <div class="d">{goalOn ? `goal ${plural(st.dailySessions, 'session')} or ${st.dailyMinutes} min` : 'completed sessions'}</div>
         </div>
         <div>
           <div class="kicker">Daily streak</div>
@@ -212,9 +212,9 @@ export function StatsPage({ ctx }: { ctx: Ctx }) {
             <tr>
               <td>Daily (any session)</td>
               <td>
-                <b>{s.daily.current}</b> days
+                <b>{s.daily.current}</b> {s.daily.current === 1 ? 'day' : 'days'}
               </td>
-              <td>{s.daily.record} days</td>
+              <td>{plural(s.daily.record, 'day')}</td>
               <td class="muted wrap">{s.daily.recordFrom ? `${fmtDayKey(s.daily.recordFrom, { month: 'short', day: 'numeric', year: 'numeric' })} – ${fmtDayKey(s.daily.recordTo!, { month: 'short', day: 'numeric', year: 'numeric' })}` : ''}</td>
             </tr>
             {goalOn && (
@@ -223,9 +223,9 @@ export function StatsPage({ ctx }: { ctx: Ctx }) {
                   Goal days ({st.dailySessions}+ or {st.dailyMinutes}+ min)
                 </td>
                 <td>
-                  <b>{s.goal.current}</b> days
+                  <b>{s.goal.current}</b> {s.goal.current === 1 ? 'day' : 'days'}
                 </td>
-                <td>{s.goal.record} days</td>
+                <td>{plural(s.goal.record, 'day')}</td>
                 <td class="muted wrap">{s.goal.recordFrom ? `${fmtDayKey(s.goal.recordFrom, { month: 'short', day: 'numeric' })} – ${fmtDayKey(s.goal.recordTo!, { month: 'short', day: 'numeric', year: 'numeric' })}` : ''}</td>
               </tr>
             )}
@@ -426,7 +426,7 @@ function UnsureList({ ctx }: { ctx: Ctx }) {
               <td>{fmtDate(t.start, tz)}</td>
               <td>{fmtTime(t.start, tz)}</td>
               <td>{t.dur} min</td>
-              <td style={{ textAlign: 'right' }}>
+              <td class="wrap" style={{ textAlign: 'right' }}>
                 <button class="btn danger" style={{ padding: '4px 10px', marginRight: 6 }} onClick={() => ctx.resolveUnsure(t.id, 'missed')}>
                   I missed it
                 </button>

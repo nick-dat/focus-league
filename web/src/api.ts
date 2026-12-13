@@ -41,7 +41,8 @@ export const api = {
     send<{ results: HistoryRow[]; milestones: { n: number; ts: number }[] }>('POST', '/api/history', { league, id }),
   createInvite: (ownerId: string, ownerName: string, ids: string[], tz: string, weekStart: number) =>
     send<{ code: string; manage: string | null }>('POST', '/api/invite', { ownerId, ownerName, ids, tz, weekStart }),
-  updateInvite: (manage: string, ownerName: string, ids: string[]) => send<{ ok: true }>('PUT', '/api/invite', { manage, ownerName, ids }),
+  updateInvite: (manage: string, ownerName: string, ids: string[], tz: string, weekStart: number) =>
+    send<{ ok: true }>('PUT', '/api/invite', { manage, ownerName, ids, tz, weekStart }),
   deleteInvite: (manage: string | null) => send<{ ok: true }>('DELETE', '/api/invite', manage ? { manage } : {}),
   ping: (e: 'visit' | 'connect' | 'guest' | 'invite' | 'pick', id?: string) => send('POST', '/api/ping', { e, id }).catch(() => {}),
   owner: () => call<{ owner: boolean; id?: string; invite?: boolean }>('/api/owner'),
