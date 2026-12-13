@@ -55,8 +55,8 @@ function anchors(species: Species, stage: number): Anchors {
   return { hatY: 58, eyeY: 90, eyeDX: 13, eyeR: 9, neckY: 122 };
 }
 
-function Egg({ species }: { species: Species }) {
-  const spot = species === 'fox' ? '#f08a3c' : '#a77b55';
+function Egg({ species }: { species: Species | null }) {
+  const spot = species === 'fox' ? '#f08a3c' : species === 'owl' ? '#a77b55' : species === 'sprout' ? '#53b35f' : '#c9b79a';
   return (
     <g>
       <ellipse cx="100" cy="126" rx="42" ry="54" fill="#fbf3e4" stroke="#121212" stroke-width="3" />
@@ -64,6 +64,11 @@ function Egg({ species }: { species: Species }) {
       <circle cx="112" cy="96" r="5" fill={spot} />
       <circle cx="114" cy="140" r="8" fill={spot} />
       <circle cx="88" cy="150" r="4" fill={spot} />
+      {!species && (
+        <text x="100" y="138" text-anchor="middle" font-size="34" font-weight="800" fill="#121212" font-family="Archivo Variable, sans-serif">
+          ?
+        </text>
+      )}
     </g>
   );
 }
@@ -207,13 +212,21 @@ function FacePart({ kind, a }: { kind: Face; a: Anchors }) {
 
 const NO_OUTFIT: Outfit = { hat: 'none', neck: 'none', face: 'none' };
 
-export function Pet({ species, stage, outfit = NO_OUTFIT, size = 160 }: { species: Species; stage: number; outfit?: Outfit; size?: number }) {
+/** species null = an egg that hasn't been given a buddy yet. */
+export function Pet({ species, stage, outfit = NO_OUTFIT, size = 160 }: { species: Species | null; stage: number; outfit?: Outfit; size?: number }) {
+  if (!species)
+    return (
+      <svg width={size} height={size} viewBox="0 0 200 200" role="img" aria-label="An egg waiting to hatch">
+        <ellipse cx="100" cy="186" rx="52" ry="7" fill="rgba(0,0,0,0.12)" />
+        <Egg species={null} />
+      </svg>
+    );
   const s = SCALE[stage] || 0.5;
   const a = anchors(species, stage);
   return (
     <svg width={size} height={size} viewBox="0 0 200 200" role="img" aria-label={`${SPECIES.find((x) => x.id === species)?.name}, stage ${stage + 1}`}>
       <ellipse cx="100" cy="186" rx="52" ry="7" fill="rgba(0,0,0,0.12)" />
-      {stage === 0 && species !== 'sprout' ? (
+      {stage === 0 ? (
         <Egg species={species} />
       ) : (
         <g transform={`translate(100 186) scale(${s}) translate(-100 -186)`}>

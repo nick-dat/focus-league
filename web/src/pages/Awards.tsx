@@ -26,6 +26,8 @@ interface Award {
   needsKey?: boolean;
   tier?: Tier;
   icon?: IconName;
+  count?: number; // how many times you've earned it (repeatable ones)
+  monthCount?: number; // …of which this month
 }
 
 type Tier = 'bronze' | 'silver' | 'gold';
@@ -91,6 +93,7 @@ export function AwardsPage({ ctx }: { ctx: Ctx }) {
 
   const awards: Award[] = useMemo(() => {
     const list: Award[] = [];
+    const nowMonth = dayKey(Date.now(), ctx.tz).slice(0, 7);
     const add = (group: string, title: string, desc: string, tier: Tier, icon: IconName, done: boolean, extra: Partial<Award> = {}) =>
       list.push({ group, title, desc, tier, icon, done, ...extra });
     const firstOf = (xs: HistoryRow[]) => {
@@ -107,54 +110,63 @@ export function AwardsPage({ ctx }: { ctx: Ctx }) {
 
     // Titles: places on shared tables, recorded after each day, week and month.
     const at = (p: HistoryRow['period'] | null, place: number) => rows.filter((r) => (p ? r.period === p : true) && r.place <= place);
+    const reps = (xs: HistoryRow[]) => ({ count: xs.length, monthCount: xs.filter((r) => r.pkey.startsWith(nowMonth)).length });
     const dayWins = wins('day').length;
     const weekKeys = wins('week').map((r) => r.pkey).sort();
     const backToBack = weekKeys.some((k, i) => i > 0 && Date.parse(k) - Date.parse(weekKeys[i - 1]) === 7 * 86400000);
-    add('Titles', 'Top ten', 'Finish in the top 10 of a day, week or month', 'bronze', 'medal', at(null, 10).length > 0, { when: firstOf(at(null, 10)) });
-    add('Titles', 'On the podium', 'Finish in the top 3 of a day, week or month', 'bronze', 'medal', podiums.length > 0, { when: firstOf(podiums) });
-    add('Titles', 'Day winner', 'Finish first on a day', 'silver', 'trophy', dayWins > 0, { when: firstOf(wins('day')), progress: [Math.min(dayWins, 1), 1] });
+    add('Titles', 'Top ten', 'Finish in the top 10 of a day, week or month', 'bronze', 'medal', at(null, 10).length > 0, { when: firstOf(at(null, 10)), ...reps(at(null, 10)) });
+    add('Titles', 'On the podium', 'Finish in the top 3 of a day, week or month', 'bronze', 'medal', podiums.length > 0, { when: firstOf(podiums), ...reps(podiums) });
+    add('Titles', 'Top ten week', 'Finish in the top 10 of a week', 'bronze', 'medal', at('week', 10).length > 0, { when: firstOf(at('week', 10)), ...reps(at('week', 10)) });
+    add('Titles', 'Top ten month', 'Finish in the top 10 of a month', 'bronze', 'medal', at('month', 10).length > 0, { when: firstOf(at('month', 10)), ...reps(at('month', 10)) });
+    add('Titles', 'Podium regular', 'Finish in the top 3 five times', 'silver', 'medal', podiums.length >= 5, { progress: [Math.min(podiums.length, 5), 5] });
+    add('Titles', 'Podium legend', 'Finish in the top 3 twenty-five times', 'gold', 'medal', podiums.length >= 25, { progress: [Math.min(podiums.length, 25), 25] });
+    add('Titles', 'Day winner', 'Finish first on a day', 'silver', 'trophy', dayWins > 0, { when: firstOf(wins('day')), progress: [Math.min(dayWins, 1), 1], ...reps(wins('day')) });
     add('Titles', 'Hat-trick', 'Win 3 days', 'silver', 'trophy', dayWins >= 3, { progress: [Math.min(dayWins, 3), 3] });
-    add('Titles', 'Week podium', 'Finish in the top 3 of a week', 'silver', 'medal', at('week', 3).length > 0, { when: firstOf(at('week', 3)) });
-    add('Titles', 'Month podium', 'Finish in the top 3 of a month', 'silver', 'medal', at('month', 3).length > 0, { when: firstOf(at('month', 3)) });
+    add('Titles', 'Week podium', 'Finish in the top 3 of a week', 'silver', 'medal', at('week', 3).length > 0, { when: firstOf(at('week', 3)), ...reps(at('week', 3)) });
+    add('Titles', 'Month podium', 'Finish in the top 3 of a month', 'silver', 'medal', at('month', 3).length > 0, { when: firstOf(at('month', 3)), ...reps(at('month', 3)) });
     add('Titles', 'Ten days on top', 'Win 10 days', 'gold', 'trophy', dayWins >= 10, { progress: [Math.min(dayWins, 10), 10] });
-    add('Titles', 'Week winner', 'Finish first in a week', 'gold', 'trophy', wins('week').length > 0, { when: firstOf(wins('week')) });
+    add('Titles', 'Week winner', 'Finish first in a week', 'gold', 'trophy', wins('week').length > 0, { when: firstOf(wins('week')), ...reps(wins('week')) });
     add('Titles', 'Back to back', 'Win two weeks in a row', 'gold', 'trophy', backToBack);
-    add('Titles', 'Month winner', 'Finish first in a month', 'gold', 'trophy', wins('month').length > 0, { when: firstOf(wins('month')) });
+    add('Titles', 'Month winner', 'Finish first in a month', 'gold', 'trophy', wins('month').length > 0, { when: firstOf(wins('month')), ...reps(wins('month')) });
 
     // Big days, weeks and months: from your sessions (with a key) or from recorded results (public counts).
-    let dayMax = 0;
-    let weekMax = 0;
-    let monthMax = 0;
+    // Each one can be earned again and again, so it shows how many times, and how many this month.
+    const dayVals = new Map<string, number>();
+    const weekVals = new Map<string, number>();
+    const monthVals = new Map<string, number>();
     if (m) {
-      const days = byDay(m.sessions);
-      const weeks = new Map<string, number>();
-      const months = new Map<string, number>();
-      for (const [k, d] of days) {
-        dayMax = Math.max(dayMax, d.sessions);
+      for (const [k, d] of byDay(m.sessions)) {
+        dayVals.set(k, d.sessions);
         const wk = addDays(k, -((keyWeekday(k) - m.settings.weekStart + 7) % 7));
-        weeks.set(wk, (weeks.get(wk) ?? 0) + d.sessions);
-        months.set(k.slice(0, 7), (months.get(k.slice(0, 7)) ?? 0) + d.sessions);
+        weekVals.set(wk, (weekVals.get(wk) ?? 0) + d.sessions);
+        monthVals.set(k.slice(0, 7), (monthVals.get(k.slice(0, 7)) ?? 0) + d.sessions);
       }
-      weekMax = Math.max(0, ...weeks.values());
-      monthMax = Math.max(0, ...months.values());
     }
     for (const r of rows) {
-      if (r.period === 'day') dayMax = Math.max(dayMax, r.value);
-      if (r.period === 'week') weekMax = Math.max(weekMax, r.value);
-      if (r.period === 'month') monthMax = Math.max(monthMax, r.value);
+      const map = r.period === 'day' ? dayVals : r.period === 'week' ? weekVals : monthVals;
+      map.set(r.pkey, Math.max(map.get(r.pkey) ?? 0, r.value));
     }
-    const big = (title: string, desc: string, tier: Tier, have: number, need: number) =>
-      add('Big days', title, desc, tier, 'bolt', have >= need, { progress: [Math.min(have, need), need] });
-    big('Double', '2 sessions in one day', 'bronze', dayMax, 2);
-    big('Four-session day', '4 sessions in one day', 'bronze', dayMax, 4);
-    big('Six-session day', '6 sessions in one day', 'silver', dayMax, 6);
-    big('Eight-session day', '8 sessions in one day', 'silver', dayMax, 8);
-    big('Twelve-session day', '12 sessions in one day', 'gold', dayMax, 12);
-    big('Busy week', '10 sessions in one week', 'bronze', weekMax, 10);
-    big('Strong week', '15 sessions in one week', 'silver', weekMax, 15);
-    big('Marathon week', '25 sessions in one week', 'gold', weekMax, 25);
-    big('Big month', '40 sessions in one month', 'silver', monthMax, 40);
-    big('Monster month', '80 sessions in one month', 'gold', monthMax, 80);
+    const inMonth = (k: string) => k.startsWith(nowMonth);
+    const big = (title: string, desc: string, tier: Tier, map: Map<string, number>, need: number) => {
+      const hits = [...map].filter(([, v]) => v >= need);
+      const best = Math.max(0, ...map.values());
+      add('Big days', title, desc, tier, 'bolt', hits.length > 0, {
+        progress: [Math.min(best, need), need],
+        count: hits.length,
+        monthCount: hits.filter(([k]) => inMonth(k)).length,
+      });
+    };
+    big('Double', '2 sessions in one day', 'bronze', dayVals, 2);
+    big('Four-session day', '4 sessions in one day', 'bronze', dayVals, 4);
+    big('Six-session day', '6 sessions in one day', 'silver', dayVals, 6);
+    big('Eight-session day', '8 sessions in one day', 'silver', dayVals, 8);
+    big('Twelve-session day', '12 sessions in one day', 'gold', dayVals, 12);
+    big('Steady week', '5 sessions in one week', 'bronze', weekVals, 5);
+    big('Busy week', '10 sessions in one week', 'bronze', weekVals, 10);
+    big('Strong week', '15 sessions in one week', 'silver', weekVals, 15);
+    big('Marathon week', '25 sessions in one week', 'gold', weekVals, 25);
+    big('Big month', '40 sessions in one month', 'silver', monthVals, 40);
+    big('Monster month', '80 sessions in one month', 'gold', monthVals, 80);
 
     // Habits need your sessions, so they need your key.
     if (m) {
@@ -170,9 +182,11 @@ export function AwardsPage({ ctx }: { ctx: Ctx }) {
         add('Habits', `${n}-day streak`, `Sessions ${n} days running (weekends never break it)`, tier, 'flame', rec >= n, { progress: [Math.min(rec, n), n] });
       add('Habits', '4-week streak', 'At least one session every week for 4 weeks', 'bronze', 'calendar', st.weekly >= 4, { progress: [Math.min(st.weekly, 4), 4] });
       add('Habits', '12-week streak', 'At least one session every week for 12 weeks', 'silver', 'calendar', st.weekly >= 12, { progress: [Math.min(st.weekly, 12), 12] });
-      const hours = m.sessions.filter((s) => s.completed).map((s) => s.hour);
-      add('Habits', 'Early bird', 'Start a session before 7:00', 'bronze', 'sun', hours.some((h) => h < 7));
-      add('Habits', 'Night owl', 'Start a session at 22:00 or later', 'bronze', 'moon', hours.some((h) => h >= 22));
+      const done = m.sessions.filter((s) => s.completed);
+      const early = done.filter((s) => s.hour < 7);
+      const late = done.filter((s) => s.hour >= 22);
+      add('Habits', 'Early bird', 'Start a session before 7:00', 'bronze', 'sun', early.length > 0, { count: early.length, monthCount: early.filter((s) => inMonth(s.day)).length });
+      add('Habits', 'Night owl', 'Start a session at 22:00 or later', 'bronze', 'moon', late.length > 0, { count: late.length, monthCount: late.filter((s) => inMonth(s.day)).length });
       const weeksC = new Map<string, { done: number; missed: number }>();
       const monthsC = new Map<string, { done: number; missed: number }>();
       for (const s of m.sessions) {
@@ -189,8 +203,10 @@ export function AwardsPage({ ctx }: { ctx: Ctx }) {
       }
       const thisWeek = addDays(dayKey(Date.now(), m.settings.tz), -((keyWeekday(dayKey(Date.now(), m.settings.tz)) - m.settings.weekStart + 7) % 7));
       const thisMonth = dayKey(Date.now(), m.settings.tz).slice(0, 7);
-      add('Habits', 'Clean week', 'A week with 5+ sessions and no missed ones', 'silver', 'shield', [...weeksC].some(([k, v]) => k < thisWeek && v.done >= 5 && v.missed === 0));
-      add('Habits', 'Clean month', 'A month with 20+ sessions and no missed ones', 'gold', 'shield', [...monthsC].some(([k, v]) => k < thisMonth && v.done >= 20 && v.missed === 0));
+      const cleanW = [...weeksC].filter(([k, v]) => k < thisWeek && v.done >= 5 && v.missed === 0);
+      const cleanM = [...monthsC].filter(([k, v]) => k < thisMonth && v.done >= 20 && v.missed === 0);
+      add('Habits', 'Clean week', 'A week with 5+ sessions and no missed ones', 'silver', 'shield', cleanW.length > 0, { count: cleanW.length, monthCount: cleanW.filter(([k]) => inMonth(k)).length });
+      add('Habits', 'Clean month', 'A month with 20+ sessions and no missed ones', 'gold', 'shield', cleanM.length > 0, { count: cleanM.length });
     } else {
       for (const [t, d] of [
         ['Streaks', 'Days and weeks in a row'],
@@ -229,6 +245,15 @@ export function AwardsPage({ ctx }: { ctx: Ctx }) {
       </div>
     );
 
+  // Sessions per month: from your sessions (with a key) or from recorded monthly results; this month from the live table.
+  const monthTotals = useMemo(() => {
+    const map = new Map<string, number>();
+    if (m) for (const [k, d] of byDay(m.sessions)) map.set(k.slice(0, 7), (map.get(k.slice(0, 7)) ?? 0) + d.sessions);
+    for (const r of rows) if (r.period === 'month') map.set(r.pkey, Math.max(map.get(r.pkey) ?? 0, r.value));
+    return map;
+  }, [m, rows.length]);
+  const nowMonthKey = dayKey(Date.now(), ctx.tz).slice(0, 7);
+  const thisMonthCount = m ? monthTotals.get(nowMonthKey) ?? 0 : meRow?.counts?.month ?? 0;
   const unlocked = awards.filter((a) => a.done).length;
   const countable = awards.filter((a) => !a.needsKey).length;
   const groups = [...new Set(awards.map((a) => a.group))];
@@ -266,6 +291,7 @@ export function AwardsPage({ ctx }: { ctx: Ctx }) {
         </div>
       </div>
       <Buddy unlocked={unlocked} owned={new Set(awards.filter((a) => a.done).map((a) => a.title))} />
+      <MonthlyChallenge months={monthTotals} current={thisMonthCount} tz={ctx.tz} />
 
       {!shared.length && (
         <div class="note" style={{ marginTop: 18 }}>
@@ -328,7 +354,15 @@ export function AwardsPage({ ctx }: { ctx: Ctx }) {
                   <div class="t">{a.title}</div>
                   <div class="d">{a.desc}</div>
                   {a.done ? (
-                    <div class="w">Unlocked · {a.when ?? 'earlier'}</div>
+                    <div class="w">
+                      {a.count && a.count > 1 ? (
+                        <>
+                          <b class="times">×{a.count}</b> {a.monthCount ? `· ${a.monthCount} this month` : '· none yet this month'}
+                        </>
+                      ) : (
+                        <>Unlocked · {a.when ?? 'earlier'}</>
+                      )}
+                    </div>
                   ) : a.needsKey ? (
                     <div class="w">Needs your Focusmate key</div>
                   ) : a.progress ? (
@@ -355,7 +389,12 @@ export function AwardsPage({ ctx }: { ctx: Ctx }) {
 /** The focus buddy: grows one stage at a time as you unlock achievements, and wears what you've earned.
  * Your choices are kept on this device. */
 function Buddy({ unlocked, owned }: { unlocked: number; owned: Set<string> }) {
-  const [species, setSpecies] = useState<Species>(() => (localStorage.getItem('fl.pet') as Species) || 'fox');
+  // No buddy chosen yet: it's an egg, and you pick who hatches. You can change it later.
+  const [species, setSpecies] = useState<Species | null>(() => {
+    const v = localStorage.getItem('fl.pet');
+    return v === 'fox' || v === 'owl' || v === 'sprout' ? v : null;
+  });
+  const [changing, setChanging] = useState(false);
   const [outfit, setOutfit] = useState<Outfit>(() => {
     try {
       return { hat: 'none', neck: 'none', face: 'none', ...JSON.parse(localStorage.getItem('fl.outfit') || '{}') };
@@ -366,7 +405,7 @@ function Buddy({ unlocked, owned }: { unlocked: number; owned: Set<string> }) {
   // Test builds only: preview any stage (fl.petStage) to check every drawing.
   const forced = import.meta.env.MODE === 'test' ? localStorage.getItem('fl.petStage') : null;
   const stage = forced != null ? Number(forced) : stageFor(unlocked);
-  const info = SPECIES.find((x) => x.id === species) ?? SPECIES[0];
+  const info = SPECIES.find((x) => x.id === (species ?? 'fox')) ?? SPECIES[0];
   const next = STAGE_AT[stage + 1];
   const prev = STAGE_AT[stage];
   const has = (id: string) => forced != null || WARDROBE.some((w) => w.id === id && owned.has(w.unlock));
@@ -379,6 +418,7 @@ function Buddy({ unlocked, owned }: { unlocked: number; owned: Set<string> }) {
   const pick = (id: Species) => {
     localStorage.setItem('fl.pet', id);
     setSpecies(id);
+    setChanging(false);
   };
   const wear = (slot: keyof Outfit, id: string) =>
     setOutfit((cur) => {
@@ -387,6 +427,34 @@ function Buddy({ unlocked, owned }: { unlocked: number; owned: Set<string> }) {
       return o;
     });
   const ownedCount = WARDROBE.filter((w) => owned.has(w.unlock)).length;
+  const picker = (
+    <div class="buddy-pick" role="radiogroup" aria-label="Choose your buddy">
+      {SPECIES.map((x) => (
+        <button role="radio" aria-checked={x.id === species} class={x.id === species ? 'on' : ''} onClick={() => pick(x.id)}>
+          <Pet species={x.id} stage={Math.max(1, stage)} outfit={worn} size={52} />
+          <span>{x.name}</span>
+        </button>
+      ))}
+    </div>
+  );
+
+  if (!species)
+    return (
+      <div class="buddy">
+        <div class="buddy-pet">
+          <Pet species={null} stage={0} size={160} />
+        </div>
+        <div class="buddy-body">
+          <div class="label">Your focus buddy</div>
+          <div class="buddy-name">Who will hatch from your egg?</div>
+          <div class="hint">
+            Pick one. It grows as you unlock achievements ({unlocked} so far), and wears what you earn. You can change it any time.
+          </div>
+          {picker}
+        </div>
+      </div>
+    );
+
   return (
     <div class="buddy">
       <div class="buddy-pet">
@@ -409,14 +477,13 @@ function Buddy({ unlocked, owned }: { unlocked: number; owned: Set<string> }) {
         ) : (
           <div class="hint">Fully grown. A true legend.</div>
         )}
-        <div class="buddy-pick" role="radiogroup" aria-label="Choose your buddy">
-          {SPECIES.map((x) => (
-            <button role="radio" aria-checked={x.id === species} class={x.id === species ? 'on' : ''} onClick={() => pick(x.id)}>
-              <Pet species={x.id} stage={Math.max(1, stage)} outfit={worn} size={52} />
-              <span>{x.name}</span>
-            </button>
-          ))}
-        </div>
+        {changing ? (
+          picker
+        ) : (
+          <button class="linkish" style={{ alignSelf: 'flex-start' }} onClick={() => setChanging(true)}>
+            Change buddy
+          </button>
+        )}
         <div class="wardrobe">
           <div class="label">
             Wardrobe · {ownedCount} of {WARDROBE.length} earned
@@ -441,6 +508,66 @@ function Buddy({ unlocked, owned }: { unlocked: number; owned: Set<string> }) {
           </div>
         </div>
       </div>
+    </div>
+  );
+}
+
+const prevMonthKey = (k: string) => {
+  const [y, mo] = k.split('-').map(Number);
+  return mo === 1 ? `${y - 1}-12` : `${y}-${String(mo - 1).padStart(2, '0')}`;
+};
+const monthName = (k: string, style: 'long' | 'short' = 'long') => new Date(k + '-15T12:00:00Z').toLocaleDateString('en-GB', { month: style });
+/** Your target for a month: 10% more than the month before (at least 10), or 20 if we don't know the month before. */
+const targetFor = (prev: number | undefined) => (prev ? Math.max(10, Math.ceil(prev * 1.1)) : 20);
+
+/** A fresh personal goal every month, a little above last month, like the monthly challenges in fitness apps. */
+function MonthlyChallenge({ months, current, tz }: { months: Map<string, number>; current: number; tz: string }) {
+  const now = dayKey(Date.now(), tz);
+  const key = now.slice(0, 7);
+  const prev = months.get(prevMonthKey(key));
+  const target = targetFor(prev);
+  const [y, mo, d] = now.split('-').map(Number);
+  const daysInMonth = new Date(Date.UTC(y, mo, 0)).getUTCDate();
+  const daysLeft = daysInMonth - d + 1;
+  const left = Math.max(0, target - current);
+  const won = current >= target;
+  // The last 6 finished months we can judge (we need the month before each, too).
+  const past: { k: string; won: boolean }[] = [];
+  for (let k = prevMonthKey(key), i = 0; i < 6; k = prevMonthKey(k), i++) {
+    const v = months.get(k);
+    const before = months.get(prevMonthKey(k));
+    if (v == null || before == null) continue;
+    past.unshift({ k, won: v >= targetFor(before) });
+  }
+  return (
+    <div class={`challenge ${won ? 'won' : ''}`}>
+      <div class="ch-top">
+        <span class="label">{monthName(key)} challenge</span>
+        <span class="pc-pill">{won ? 'Done!' : `${daysLeft} ${daysLeft === 1 ? 'day' : 'days'} left`}</span>
+      </div>
+      <div class="ch-main">
+        <span class="ch-num">{current.toLocaleString()}</span>
+        <span class="ch-of">/ {target.toLocaleString()} sessions</span>
+      </div>
+      <div class="bar">
+        <div style={{ width: `${Math.min(100, Math.round((current / target) * 100))}%` }} />
+      </div>
+      <div class="hint">
+        {won
+          ? `You beat this month's goal. Every extra session now is a bonus.`
+          : prev
+            ? `${left.toLocaleString()} to go, about ${Math.ceil(left / daysLeft)} a day. The goal is 10% more than ${monthName(prevMonthKey(key))} (${prev.toLocaleString()}). It resets every month.`
+            : `${left.toLocaleString()} to go. Next month's goal will be 10% more than this month.`}
+      </div>
+      {past.length > 0 && (
+        <div class="ch-past" aria-label="Past monthly challenges">
+          {past.map((p) => (
+            <span class={p.won ? 'won' : ''} title={p.won ? 'Challenge won' : 'Missed'}>
+              {monthName(p.k, 'short')} {p.won ? '✓' : '–'}
+            </span>
+          ))}
+        </div>
+      )}
     </div>
   );
 }
