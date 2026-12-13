@@ -18,6 +18,7 @@ export interface BoardRow {
   today: number | null; // sessions since local midnight, null if unknown
   partial: boolean; // tracking started after the period began
   tie: TieReason | null;
+  counts: { today: number | null; week: number | null; month: number | null; all: number }; // every period at once
 }
 
 export interface BoardResponse {

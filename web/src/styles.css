@@ -333,3 +333,15 @@ h2 { font-stretch: 112%; font-weight: 750; font-size: 13px; text-transform: uppe
 /* Wide tables scroll sideways on phones instead of breaking the page */
 .section > table.data { display: block; overflow-x: auto; max-width: 100%; }
 .data td.wrap .btn { margin: 2px 0; }
+/* Click a row to see that person's numbers for every period */
+.table tr.pick { cursor: pointer; }
+.table tr.pick:hover td { background: var(--paper-2); }
+.table tr.me.pick:hover td { background: #ffd9c2; }
+.table tr.detail td { background: #fff; border-bottom: 1.5px solid var(--ink); padding: 10px 8px 12px; }
+.detail-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); }
+.detail-grid > div { display: grid; gap: 1px; padding: 2px 10px; border-left: 1px solid var(--rule); }
+.detail-grid > div:first-child { border-left: 0; padding-left: 0; }
+.detail-grid .k { font-size: 12.5px; color: var(--ink-2); }
+.detail-grid .v { font-stretch: 112%; font-weight: 800; font-size: 20px; }
+.detail-grid .cur .v { color: var(--signal-ink); }
+@media (max-width: 640px) { .detail-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); row-gap: 8px; } .detail-grid > div:nth-child(3) { border-left: 0; padding-left: 0; } }

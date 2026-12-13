@@ -1,3 +1,4 @@
+import { Fragment } from 'preact';
 import { useEffect, useState } from 'preact/hooks';
 import type { BoardResponse, BoardRow, Period } from '../../../shared/types';
 import { api } from '../api';
@@ -53,6 +54,7 @@ export function BoardPage({ ctx }: { ctx: Ctx }) {
   const [period, setPeriod] = useState<Period>(() => (PERIODS.includes(localStorage.getItem('fl.period') as Period) ? (localStorage.getItem('fl.period') as Period) : 'week'));
 
   const [showTies, setShowTies] = useState(false);
+  const [open, setOpen] = useState<string | null>(null); // the row whose details are shown
   const league = ctx.leagues.find((l) => l.key === ctx.leagueKey) ?? ctx.leagues[0];
   useEffect(() => {
     localStorage.setItem('fl.period', period);
@@ -202,7 +204,12 @@ export function BoardPage({ ctx }: { ctx: Ctx }) {
               const shared = partners[r.id];
               const isMe = r.id === meId;
               return (
-                <tr class={`${isMe ? 'me' : ''} ${r.rank! <= 3 ? 'lead' : ''} ${podium ? 'podium' : ''}`} key={r.id}>
+                <Fragment key={r.id}>
+                <tr
+                  class={`pick ${isMe ? 'me' : ''} ${r.rank! <= 3 ? 'lead' : ''} ${podium ? 'podium' : ''} ${open === r.id ? 'open' : ''}`}
+                  onClick={() => setOpen(open === r.id ? null : r.id)}
+                  title="Show their numbers"
+                >
                   <td class="pos">
                     {r.rank}
                     {r.tie && (
@@ -212,13 +219,32 @@ export function BoardPage({ ctx }: { ctx: Ctx }) {
                     )}
                   </td>
                   <Move row={r} />
-                  <td class="nm" title={r.name}>
+                  <td class="nm">
                     {r.name}
-                    {(isMe || shared) && <span class="sub">{isMe ? 'You' : `${plural(shared, 'session')} together`}</span>}
+                    <span class="sub">
+                      {[isMe ? 'You' : shared ? `${plural(shared, 'session')} together` : '', period !== 'all' && r.counts ? `${r.counts.all.toLocaleString()} total` : '']
+                        .filter(Boolean)
+                        .join(' · ')}
+                    </span>
                   </td>
                   <td class={`today r ${r.today ? 'on' : ''}`}>{period === 'today' || r.today == null ? '' : r.today ? `+${r.today}` : '·'}</td>
                   <td class="val r">{r.value.toLocaleString()}</td>
                 </tr>
+                {open === r.id && r.counts && (
+                  <tr class="detail">
+                    <td colSpan={5}>
+                      <div class="detail-grid">
+                        {(['today', 'week', 'month', 'all'] as Period[]).map((p) => (
+                          <div class={p === period ? 'cur' : ''}>
+                            <span class="k">{p === 'all' ? 'All time' : p === 'today' ? 'Today' : `This ${p}`}</span>
+                            <span class="v">{r.counts[p] == null ? '–' : r.counts[p]!.toLocaleString()}</span>
+                          </div>
+                        ))}
+                      </div>
+                    </td>
+                  </tr>
+                )}
+                </Fragment>
               );
             })}
           </tbody>

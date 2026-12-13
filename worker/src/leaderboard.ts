@@ -160,6 +160,7 @@ async function computeBoard(env: Env, q: BoardQuery): Promise<BoardResponse> {
       today: x.v.today,
       partial: q.period !== 'all' && (x.r.first_ts ?? now) > pStart + 1,
       tie: rk?.tie ?? null,
+      counts: { today: x.v.today, week: x.v.week, month: x.v.month, all: x.v.all ?? 0 },
     };
   });
   rows.sort((a, b) => (a.rank ?? 1e9) - (b.rank ?? 1e9) || b.value - a.value || a.name.localeCompare(b.name));
