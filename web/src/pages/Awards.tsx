@@ -4,11 +4,12 @@ import type { HistoryRow } from '../../../shared/types';
 import { api } from '../api';
 import type { Ctx, League } from '../main';
 import { byDay, streaks } from '../stats';
+import { addDays, dayKey, keyWeekday } from '../../../shared/time';
 import { ordinal, plural } from '../util';
 import { loadMyInvite, possessive } from '../prefs';
 import { useBoard } from './Board';
 import { Icon, type IconName } from '../components/Badge';
-import { Pet, SPECIES, STAGE_AT, type Species, stageFor } from '../components/Pet';
+import { type Outfit, Pet, SPECIES, STAGE_AT, type Species, WARDROBE, stageFor } from '../components/Pet';
 
 interface Hist {
   league: League;
@@ -28,36 +29,6 @@ interface Award {
 }
 
 type Tier = 'bronze' | 'silver' | 'gold';
-
-/** Tier and icon for each achievement: bronze to start, silver for real effort, gold for the rare ones. */
-function decorate(a: Award): Award {
-  const n = Number(a.title.replace(/[^0-9]/g, ''));
-  const byTitle: Record<string, [Tier, IconName]> = {
-    'Day winner': ['bronze', 'trophy'],
-    'Hat-trick': ['silver', 'trophy'],
-    'Ten days on top': ['gold', 'trophy'],
-    'Week winner': ['silver', 'trophy'],
-    'Back to back': ['gold', 'trophy'],
-    'Month winner': ['gold', 'trophy'],
-    'On the podium': ['bronze', 'medal'],
-    'Four-session day': ['bronze', 'bolt'],
-    'Eight-session day': ['silver', 'bolt'],
-    'Twelve-session day': ['gold', 'bolt'],
-    'Marathon week': ['gold', 'bolt'],
-    '7-day streak': ['bronze', 'flame'],
-    '30-day streak': ['silver', 'flame'],
-    '100-day streak': ['gold', 'flame'],
-    '12-week streak': ['silver', 'calendar'],
-    'Early bird': ['bronze', 'sun'],
-    'Night owl': ['bronze', 'moon'],
-    'Clean month': ['gold', 'shield'],
-    Streaks: ['silver', 'flame'],
-    'Early bird & night owl': ['bronze', 'sun'],
-  };
-  if (a.group === 'Sessions') return { ...a, tier: n >= 3000 ? 'gold' : n >= 1000 ? 'silver' : 'bronze', icon: 'target' };
-  const [tier, icon] = byTitle[a.title] ?? ['bronze', 'medal'];
-  return { ...a, tier, icon: a.needsKey ? 'key' : icon };
-}
 
 const fmtDate = (ms: number) => new Date(ms).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' });
 const fmtKey = (k: string) => (k.length === 7 ? new Date(k + '-01T12:00:00Z').toLocaleDateString('en-GB', { month: 'long', year: 'numeric' }) : fmtDate(Date.parse(k + 'T12:00:00Z')));
@@ -120,77 +91,115 @@ export function AwardsPage({ ctx }: { ctx: Ctx }) {
 
   const awards: Award[] = useMemo(() => {
     const list: Award[] = [];
+    const add = (group: string, title: string, desc: string, tier: Tier, icon: IconName, done: boolean, extra: Partial<Award> = {}) =>
+      list.push({ group, title, desc, tier, icon, done, ...extra });
+    const firstOf = (xs: HistoryRow[]) => {
+      const f = [...xs].sort((a, b) => (a.pkey < b.pkey ? -1 : 1))[0];
+      return f ? `first: ${periodText(f)}` : undefined;
+    };
+
+    // Sessions: a gentle start, a long road.
     for (const n of MILESTONES)
-      list.push({
-        group: 'Sessions',
-        title: `${n.toLocaleString()} sessions`,
-        desc: 'Lifetime Focusmate sessions',
-        done: total >= n,
+      add('Sessions', `${n.toLocaleString()} sessions`, 'Lifetime Focusmate sessions', n <= 250 ? 'bronze' : n <= 2000 ? 'silver' : 'gold', 'target', total >= n, {
         when: total >= n ? milestoneDate.get(n) ?? 'before tracking began' : undefined,
         progress: [Math.min(total, n), n],
       });
 
-    const firstWin = (p: HistoryRow['period']) => {
-      const w = wins(p);
-      const first = [...w].sort((a, b) => (a.pkey < b.pkey ? -1 : 1))[0];
-      return first ? `first: ${periodText(first)}` : undefined;
-    };
+    // Titles: places on shared tables, recorded after each day, week and month.
+    const at = (p: HistoryRow['period'] | null, place: number) => rows.filter((r) => (p ? r.period === p : true) && r.place <= place);
     const dayWins = wins('day').length;
     const weekKeys = wins('week').map((r) => r.pkey).sort();
     const backToBack = weekKeys.some((k, i) => i > 0 && Date.parse(k) - Date.parse(weekKeys[i - 1]) === 7 * 86400000);
-    list.push(
-      { group: 'Titles', title: 'Day winner', desc: 'Finish first on a day', done: dayWins > 0, when: firstWin('day'), progress: [Math.min(dayWins, 1), 1] },
-      { group: 'Titles', title: 'Hat-trick', desc: 'Win 3 days', done: dayWins >= 3, progress: [Math.min(dayWins, 3), 3] },
-      { group: 'Titles', title: 'Ten days on top', desc: 'Win 10 days', done: dayWins >= 10, progress: [Math.min(dayWins, 10), 10] },
-      { group: 'Titles', title: 'Week winner', desc: 'Finish first in a week', done: wins('week').length > 0, when: firstWin('week') },
-      { group: 'Titles', title: 'Back to back', desc: 'Win two weeks in a row', done: backToBack },
-      { group: 'Titles', title: 'Month winner', desc: 'Finish first in a month', done: wins('month').length > 0, when: firstWin('month') },
-      { group: 'Titles', title: 'On the podium', desc: 'Finish top 3 on a day, week or month', done: podiums.length > 0, when: podiums.length ? `first: ${periodText([...podiums].sort((a, b) => (a.pkey < b.pkey ? -1 : 1))[0])}` : undefined },
-    );
+    add('Titles', 'Top ten', 'Finish in the top 10 of a day, week or month', 'bronze', 'medal', at(null, 10).length > 0, { when: firstOf(at(null, 10)) });
+    add('Titles', 'On the podium', 'Finish in the top 3 of a day, week or month', 'bronze', 'medal', podiums.length > 0, { when: firstOf(podiums) });
+    add('Titles', 'Day winner', 'Finish first on a day', 'silver', 'trophy', dayWins > 0, { when: firstOf(wins('day')), progress: [Math.min(dayWins, 1), 1] });
+    add('Titles', 'Hat-trick', 'Win 3 days', 'silver', 'trophy', dayWins >= 3, { progress: [Math.min(dayWins, 3), 3] });
+    add('Titles', 'Week podium', 'Finish in the top 3 of a week', 'silver', 'medal', at('week', 3).length > 0, { when: firstOf(at('week', 3)) });
+    add('Titles', 'Month podium', 'Finish in the top 3 of a month', 'silver', 'medal', at('month', 3).length > 0, { when: firstOf(at('month', 3)) });
+    add('Titles', 'Ten days on top', 'Win 10 days', 'gold', 'trophy', dayWins >= 10, { progress: [Math.min(dayWins, 10), 10] });
+    add('Titles', 'Week winner', 'Finish first in a week', 'gold', 'trophy', wins('week').length > 0, { when: firstOf(wins('week')) });
+    add('Titles', 'Back to back', 'Win two weeks in a row', 'gold', 'trophy', backToBack);
+    add('Titles', 'Month winner', 'Finish first in a month', 'gold', 'trophy', wins('month').length > 0, { when: firstOf(wins('month')) });
 
-    // Big days and weeks: from your sessions (with a key) or from recorded results (public counts).
-    const dayMax = m ? Math.max(0, ...[...byDay(m.sessions).values()].map((d) => d.sessions)) : Math.max(0, ...rows.filter((r) => r.period === 'day').map((r) => r.value));
-    const weekMax = Math.max(0, ...rows.filter((r) => r.period === 'week').map((r) => r.value));
-    for (const [n, t] of [
-      [4, 'Four-session day'],
-      [8, 'Eight-session day'],
-      [12, 'Twelve-session day'],
-    ] as const)
-      list.push({ group: 'Big days', title: t, desc: `${n} sessions in one day`, done: dayMax >= n, progress: [Math.min(dayMax, n), n] });
-    list.push({ group: 'Big days', title: 'Marathon week', desc: '25 sessions in one week', done: weekMax >= 25, progress: [Math.min(weekMax, 25), 25] });
+    // Big days, weeks and months: from your sessions (with a key) or from recorded results (public counts).
+    let dayMax = 0;
+    let weekMax = 0;
+    let monthMax = 0;
+    if (m) {
+      const days = byDay(m.sessions);
+      const weeks = new Map<string, number>();
+      const months = new Map<string, number>();
+      for (const [k, d] of days) {
+        dayMax = Math.max(dayMax, d.sessions);
+        const wk = addDays(k, -((keyWeekday(k) - m.settings.weekStart + 7) % 7));
+        weeks.set(wk, (weeks.get(wk) ?? 0) + d.sessions);
+        months.set(k.slice(0, 7), (months.get(k.slice(0, 7)) ?? 0) + d.sessions);
+      }
+      weekMax = Math.max(0, ...weeks.values());
+      monthMax = Math.max(0, ...months.values());
+    }
+    for (const r of rows) {
+      if (r.period === 'day') dayMax = Math.max(dayMax, r.value);
+      if (r.period === 'week') weekMax = Math.max(weekMax, r.value);
+      if (r.period === 'month') monthMax = Math.max(monthMax, r.value);
+    }
+    const big = (title: string, desc: string, tier: Tier, have: number, need: number) =>
+      add('Big days', title, desc, tier, 'bolt', have >= need, { progress: [Math.min(have, need), need] });
+    big('Double', '2 sessions in one day', 'bronze', dayMax, 2);
+    big('Four-session day', '4 sessions in one day', 'bronze', dayMax, 4);
+    big('Six-session day', '6 sessions in one day', 'silver', dayMax, 6);
+    big('Eight-session day', '8 sessions in one day', 'silver', dayMax, 8);
+    big('Twelve-session day', '12 sessions in one day', 'gold', dayMax, 12);
+    big('Busy week', '10 sessions in one week', 'bronze', weekMax, 10);
+    big('Strong week', '15 sessions in one week', 'silver', weekMax, 15);
+    big('Marathon week', '25 sessions in one week', 'gold', weekMax, 25);
+    big('Big month', '40 sessions in one month', 'silver', monthMax, 40);
+    big('Monster month', '80 sessions in one month', 'gold', monthMax, 80);
 
-    // Habits need your sessions, so they need a key.
+    // Habits need your sessions, so they need your key.
     if (m) {
       const st = streaks(m.sessions, m.settings);
       const rec = st.daily.record;
-      for (const n of [7, 30, 100])
-        list.push({ group: 'Habits', title: `${n}-day streak`, desc: `Sessions ${n} days running (weekends never break it)`, done: rec >= n, progress: [Math.min(rec, n), n] });
-      list.push({ group: 'Habits', title: '12-week streak', desc: 'At least one session every week for 12 weeks', done: st.weekly >= 12, progress: [Math.min(st.weekly, 12), 12] });
+      for (const [n, tier] of [
+        [3, 'bronze'],
+        [7, 'bronze'],
+        [14, 'silver'],
+        [30, 'silver'],
+        [100, 'gold'],
+      ] as const)
+        add('Habits', `${n}-day streak`, `Sessions ${n} days running (weekends never break it)`, tier, 'flame', rec >= n, { progress: [Math.min(rec, n), n] });
+      add('Habits', '4-week streak', 'At least one session every week for 4 weeks', 'bronze', 'calendar', st.weekly >= 4, { progress: [Math.min(st.weekly, 4), 4] });
+      add('Habits', '12-week streak', 'At least one session every week for 12 weeks', 'silver', 'calendar', st.weekly >= 12, { progress: [Math.min(st.weekly, 12), 12] });
       const hours = m.sessions.filter((s) => s.completed).map((s) => s.hour);
-      list.push(
-        { group: 'Habits', title: 'Early bird', desc: 'Start a session before 7:00', done: hours.some((h) => h < 7) },
-        { group: 'Habits', title: 'Night owl', desc: 'Start a session at 22:00 or later', done: hours.some((h) => h >= 22) },
-      );
-      const months = new Map<string, { done: number; missed: number }>();
+      add('Habits', 'Early bird', 'Start a session before 7:00', 'bronze', 'sun', hours.some((h) => h < 7));
+      add('Habits', 'Night owl', 'Start a session at 22:00 or later', 'bronze', 'moon', hours.some((h) => h >= 22));
+      const weeksC = new Map<string, { done: number; missed: number }>();
+      const monthsC = new Map<string, { done: number; missed: number }>();
       for (const s of m.sessions) {
-        const k = s.day.slice(0, 7);
-        const v = months.get(k) ?? { done: 0, missed: 0 };
-        if (s.completed) v.done++;
-        if (s.missed) v.missed++;
-        months.set(k, v);
+        const wk = addDays(s.day, -((keyWeekday(s.day) - m.settings.weekStart + 7) % 7));
+        for (const [map, k] of [
+          [weeksC, wk],
+          [monthsC, s.day.slice(0, 7)],
+        ] as const) {
+          const v = map.get(k) ?? { done: 0, missed: 0 };
+          if (s.completed) v.done++;
+          if (s.missed) v.missed++;
+          map.set(k, v);
+        }
       }
-      const thisMonth = new Date().toISOString().slice(0, 7);
-      const clean = [...months].some(([k, v]) => k < thisMonth && v.done >= 20 && v.missed === 0);
-      list.push({ group: 'Habits', title: 'Clean month', desc: 'A month with 20+ sessions and no missed ones', done: clean });
+      const thisWeek = addDays(dayKey(Date.now(), m.settings.tz), -((keyWeekday(dayKey(Date.now(), m.settings.tz)) - m.settings.weekStart + 7) % 7));
+      const thisMonth = dayKey(Date.now(), m.settings.tz).slice(0, 7);
+      add('Habits', 'Clean week', 'A week with 5+ sessions and no missed ones', 'silver', 'shield', [...weeksC].some(([k, v]) => k < thisWeek && v.done >= 5 && v.missed === 0));
+      add('Habits', 'Clean month', 'A month with 20+ sessions and no missed ones', 'gold', 'shield', [...monthsC].some(([k, v]) => k < thisMonth && v.done >= 20 && v.missed === 0));
     } else {
       for (const [t, d] of [
-        ['Streaks', 'Daily and weekly streaks'],
+        ['Streaks', 'Days and weeks in a row'],
         ['Early bird & night owl', 'Sessions at the edges of the day'],
-        ['Clean month', 'A month with no missed sessions'],
+        ['Clean weeks & months', 'No missed sessions'],
       ])
-        list.push({ group: 'Habits', title: t, desc: d, done: false, needsKey: true });
+        add('Habits', t, d, 'bronze', 'key', false, { needsKey: true });
     }
-    return list.map(decorate);
+    return list;
   }, [total, milestoneDate, rows.length, m]);
 
   const timeline = useMemo(() => {
@@ -221,6 +230,7 @@ export function AwardsPage({ ctx }: { ctx: Ctx }) {
     );
 
   const unlocked = awards.filter((a) => a.done).length;
+  const countable = awards.filter((a) => !a.needsKey).length;
   const groups = [...new Set(awards.map((a) => a.group))];
   const best = rows.length ? Math.min(...rows.map((r) => r.place)) : null;
 
@@ -250,12 +260,12 @@ export function AwardsPage({ ctx }: { ctx: Ctx }) {
           <div class="label">Unlocked</div>
           <div class="n">
             {unlocked}
-            <small>of {awards.length}</small>
+            <small>of {countable}</small>
           </div>
           <div class="d">achievements</div>
         </div>
       </div>
-      <Buddy unlocked={unlocked} />
+      <Buddy unlocked={unlocked} owned={new Set(awards.filter((a) => a.done).map((a) => a.title))} />
 
       {!shared.length && (
         <div class="note" style={{ marginTop: 18 }}>
@@ -342,23 +352,45 @@ export function AwardsPage({ ctx }: { ctx: Ctx }) {
   );
 }
 
-/** The focus buddy: grows one stage at a time as you unlock achievements. Your choice is kept on this device. */
-function Buddy({ unlocked }: { unlocked: number }) {
+/** The focus buddy: grows one stage at a time as you unlock achievements, and wears what you've earned.
+ * Your choices are kept on this device. */
+function Buddy({ unlocked, owned }: { unlocked: number; owned: Set<string> }) {
   const [species, setSpecies] = useState<Species>(() => (localStorage.getItem('fl.pet') as Species) || 'fox');
-  // Test builds only: ?pet stage preview (fl.petStage) to check every drawing.
+  const [outfit, setOutfit] = useState<Outfit>(() => {
+    try {
+      return { hat: 'none', neck: 'none', face: 'none', ...JSON.parse(localStorage.getItem('fl.outfit') || '{}') };
+    } catch {
+      return { hat: 'none', neck: 'none', face: 'none' };
+    }
+  });
+  // Test builds only: preview any stage (fl.petStage) to check every drawing.
   const forced = import.meta.env.MODE === 'test' ? localStorage.getItem('fl.petStage') : null;
   const stage = forced != null ? Number(forced) : stageFor(unlocked);
   const info = SPECIES.find((x) => x.id === species) ?? SPECIES[0];
   const next = STAGE_AT[stage + 1];
   const prev = STAGE_AT[stage];
+  const has = (id: string) => forced != null || WARDROBE.some((w) => w.id === id && owned.has(w.unlock));
+  // Only wear what you own (an item can't stay on if the achievement isn't there, e.g. on another device).
+  const worn: Outfit = {
+    hat: outfit.hat !== 'none' && has(outfit.hat) ? outfit.hat : 'none',
+    neck: outfit.neck !== 'none' && has(outfit.neck) ? outfit.neck : 'none',
+    face: outfit.face !== 'none' && has(outfit.face) ? outfit.face : 'none',
+  };
   const pick = (id: Species) => {
     localStorage.setItem('fl.pet', id);
     setSpecies(id);
   };
+  const wear = (slot: keyof Outfit, id: string) =>
+    setOutfit((cur) => {
+      const o = { ...cur, [slot]: cur[slot] === id ? 'none' : id } as Outfit;
+      localStorage.setItem('fl.outfit', JSON.stringify(o));
+      return o;
+    });
+  const ownedCount = WARDROBE.filter((w) => owned.has(w.unlock)).length;
   return (
     <div class="buddy">
       <div class="buddy-pet">
-        <Pet species={species} stage={stage} size={160} />
+        <Pet species={species} stage={stage} outfit={worn} size={160} />
       </div>
       <div class="buddy-body">
         <div class="label">Your focus buddy</div>
@@ -371,7 +403,7 @@ function Buddy({ unlocked }: { unlocked: number }) {
               <div style={{ width: `${Math.max(0, Math.min(100, Math.round(((unlocked - prev) / (next - prev)) * 100)))}%` }} />
             </div>
             <div class="hint">
-              {next - unlocked} more {next - unlocked === 1 ? 'achievement' : 'achievements'} to grow into a {info.stages[stage + 1].toLowerCase()}
+              {Math.max(0, next - unlocked)} more {next - unlocked === 1 ? 'achievement' : 'achievements'} to grow into a {info.stages[stage + 1].toLowerCase()}
             </div>
           </>
         ) : (
@@ -380,10 +412,33 @@ function Buddy({ unlocked }: { unlocked: number }) {
         <div class="buddy-pick" role="radiogroup" aria-label="Choose your buddy">
           {SPECIES.map((x) => (
             <button role="radio" aria-checked={x.id === species} class={x.id === species ? 'on' : ''} onClick={() => pick(x.id)}>
-              <Pet species={x.id} stage={Math.max(1, stage)} size={52} />
+              <Pet species={x.id} stage={Math.max(1, stage)} outfit={worn} size={52} />
               <span>{x.name}</span>
             </button>
           ))}
+        </div>
+        <div class="wardrobe">
+          <div class="label">
+            Wardrobe · {ownedCount} of {WARDROBE.length} earned
+          </div>
+          <div class="wardrobe-items">
+            {WARDROBE.map((w) => {
+              const own = owned.has(w.unlock);
+              const on = worn[w.slot] === w.id;
+              return (
+                <button
+                  class={`ward ${own ? '' : 'locked'} ${on ? 'on' : ''}`}
+                  disabled={!own}
+                  aria-pressed={on}
+                  onClick={() => wear(w.slot, w.id)}
+                  title={own ? (on ? 'Take off' : 'Wear') : `Unlock with "${w.unlock}"`}
+                >
+                  <span class="nm">{w.name}</span>
+                  <span class="un">{own ? (on ? 'Wearing' : 'Tap to wear') : w.unlock}</span>
+                </button>
+              );
+            })}
+          </div>
         </div>
       </div>
     </div>

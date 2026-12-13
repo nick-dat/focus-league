@@ -1,5 +1,13 @@
-// Your focus buddy: a small character that grows as you unlock achievements. Drawn here as SVG.
+// Your focus buddy: a small character that grows as you unlock achievements, and wears what you've earned.
 export type Species = 'fox' | 'owl' | 'sprout';
+export type Hat = 'none' | 'cap' | 'headphones' | 'party' | 'crown';
+export type Neck = 'none' | 'scarf' | 'bowtie' | 'medal' | 'cape';
+export type Face = 'none' | 'glasses' | 'shades';
+export interface Outfit {
+  hat: Hat;
+  neck: Neck;
+  face: Face;
+}
 
 export const SPECIES: { id: Species; name: string; stages: string[] }[] = [
   { id: 'fox', name: 'Fox', stages: ['Egg', 'Cub', 'Young fox', 'Explorer', 'Champion', 'Legend'] },
@@ -7,8 +15,8 @@ export const SPECIES: { id: Species; name: string; stages: string[] }[] = [
   { id: 'sprout', name: 'Sprout', stages: ['Seed', 'Sprout', 'Seedling', 'Plant', 'In bloom', 'Legend'] },
 ];
 
-/** Unlocked achievements needed for each stage. */
-export const STAGE_AT = [0, 3, 6, 10, 15, 21];
+/** Unlocked achievements needed for each stage (about 45 achievements in all). */
+export const STAGE_AT = [0, 4, 9, 15, 23, 32];
 
 export function stageFor(unlocked: number): number {
   let s = 0;
@@ -16,8 +24,36 @@ export function stageFor(unlocked: number): number {
   return s;
 }
 
+/** Wardrobe: each item is earned by one achievement (by its title). */
+export const WARDROBE: { slot: keyof Outfit; id: string; name: string; unlock: string }[] = [
+  { slot: 'hat', id: 'cap', name: 'Cap', unlock: '25 sessions' },
+  { slot: 'hat', id: 'headphones', name: 'Headphones', unlock: 'Four-session day' },
+  { slot: 'hat', id: 'party', name: 'Party hat', unlock: 'On the podium' },
+  { slot: 'hat', id: 'crown', name: 'Crown', unlock: 'Day winner' },
+  { slot: 'neck', id: 'scarf', name: 'Scarf', unlock: '250 sessions' },
+  { slot: 'neck', id: 'bowtie', name: 'Bow tie', unlock: 'Week podium' },
+  { slot: 'neck', id: 'medal', name: 'Gold medal', unlock: 'Week winner' },
+  { slot: 'neck', id: 'cape', name: 'Cape', unlock: 'Month winner' },
+  { slot: 'face', id: 'glasses', name: 'Glasses', unlock: '1,000 sessions' },
+  { slot: 'face', id: 'shades', name: 'Sunglasses', unlock: 'Back to back' },
+];
+
 const GOLD = '#f2b81c';
 const SCALE = [0, 0.74, 0.84, 0.92, 1, 1];
+
+interface Anchors {
+  hatY: number;
+  eyeY: number;
+  eyeDX: number;
+  eyeR: number;
+  neckY: number;
+}
+
+function anchors(species: Species, stage: number): Anchors {
+  if (species === 'owl') return { hatY: 66, eyeY: 98, eyeDX: 18, eyeR: 19, neckY: 118 };
+  if (species === 'sprout') return { hatY: stage >= 4 ? 32 : stage >= 3 ? 48 : 66, eyeY: 158, eyeDX: 12, eyeR: 7, neckY: 128 };
+  return { hatY: 58, eyeY: 90, eyeDX: 13, eyeR: 9, neckY: 122 };
+}
 
 function Egg({ species }: { species: Species }) {
   const spot = species === 'fox' ? '#f08a3c' : '#a77b55';
@@ -88,11 +124,10 @@ function Sprout({ stage }: { stage: number }) {
       {stage >= 3 && <path d="M100 76 C 114 72 120 58 118 48 C 104 52 98 64 100 76 Z" fill="#6cc777" />}
       {stage >= 4 && (
         <g>
-          <circle cx="100" cy="58" r="9" fill="#f2b81c" />
           {[0, 60, 120, 180, 240, 300].map((a) => (
             <ellipse cx="100" cy="42" rx="7" ry="11" fill="#ff8d57" transform={`rotate(${a} 100 58)`} />
           ))}
-          <circle cx="100" cy="58" r="8" fill="#f2b81c" />
+          <circle cx="100" cy="58" r="8" fill={GOLD} />
         </g>
       )}
       <rect x="60" y="128" width="80" height="14" rx="4" fill="#d9774a" />
@@ -104,41 +139,100 @@ function Sprout({ stage }: { stage: number }) {
   );
 }
 
-function Extras({ stage, species }: { stage: number; species: Species }) {
-  const neckY = species === 'owl' ? 118 : species === 'fox' ? 122 : 0;
+function Cape({ y }: { y: number }) {
+  return <path d={`M74 ${y} C 58 ${y + 30} 56 160 64 182 L136 182 C 144 160 142 ${y + 30} 126 ${y} Z`} fill="#7b2cbf" stroke="#121212" stroke-width="3" stroke-linejoin="round" />;
+}
+
+function HatPart({ kind, a }: { kind: Hat; a: Anchors }) {
+  const y = a.hatY;
+  if (kind === 'cap')
+    return (
+      <g>
+        <path d={`M72 ${y + 6} C 74 ${y - 24} 126 ${y - 24} 128 ${y + 6} Z`} fill="#2a6fdb" />
+        <path d={`M120 ${y + 1} L150 ${y + 6} L124 ${y + 10} Z`} fill="#1d4fa3" />
+        <circle cx="100" cy={y - 16} r="3" fill="#fff" />
+      </g>
+    );
+  if (kind === 'party')
+    return (
+      <g>
+        <path d={`M84 ${y + 6} L100 ${y - 34} L116 ${y + 6} Z`} fill="#ff8d57" />
+        <path d={`M89 ${y - 6} L110 ${y - 2} M94 ${y - 20} L106 ${y - 17}`} stroke="#fff" stroke-width="3" fill="none" />
+        <circle cx="100" cy={y - 37} r="5" fill={GOLD} />
+      </g>
+    );
+  if (kind === 'crown') return <path d={`M78 ${y + 6} L82 ${y - 14} L92 ${y - 2} L100 ${y - 20} L108 ${y - 2} L118 ${y - 14} L122 ${y + 6} Z`} fill={GOLD} />;
+  if (kind === 'headphones')
+    return (
+      <g>
+        <path d={`M66 ${a.eyeY + 4} C 64 ${y - 30} 136 ${y - 30} 134 ${a.eyeY + 4}`} fill="none" stroke="#121212" stroke-width="7" />
+        <rect x="56" y={a.eyeY - 8} width="16" height="24" rx="6" fill="#2b2b2e" />
+        <rect x="128" y={a.eyeY - 8} width="16" height="24" rx="6" fill="#2b2b2e" />
+      </g>
+    );
+  return null;
+}
+
+function NeckPart({ kind, y }: { kind: Neck; y: number }) {
+  if (kind === 'scarf')
+    return <path d={`M72 ${y} C 88 ${y + 10} 112 ${y + 10} 128 ${y} L128 ${y + 9} C 112 ${y + 19} 88 ${y + 19} 72 ${y + 9} Z`} fill="#e0472b" />;
+  if (kind === 'bowtie')
+    return (
+      <g>
+        <path d={`M100 ${y + 7} L84 ${y - 1} L84 ${y + 15} Z M100 ${y + 7} L116 ${y - 1} L116 ${y + 15} Z`} fill="#e0472b" />
+        <circle cx="100" cy={y + 7} r="4" fill="#b8321c" />
+      </g>
+    );
+  if (kind === 'medal')
+    return (
+      <g>
+        <path d={`M90 ${y} L100 ${y + 18} L110 ${y}`} fill="none" stroke="#2a6fdb" stroke-width="5" />
+        <circle cx="100" cy={y + 26} r="9" fill={GOLD} />
+      </g>
+    );
+  return null;
+}
+
+function FacePart({ kind, a }: { kind: Face; a: Anchors }) {
+  if (kind === 'none') return null;
+  const dark = kind === 'shades';
   return (
-    <g stroke="#121212" stroke-width="3" stroke-linejoin="round">
-      {stage >= 3 && species !== 'sprout' && <path d={`M72 ${neckY} C 88 ${neckY + 10} 112 ${neckY + 10} 128 ${neckY} L128 ${neckY + 9} C 112 ${neckY + 19} 88 ${neckY + 19} 72 ${neckY + 9} Z`} fill="#e0472b" />}
-      {stage >= 4 && species !== 'sprout' && (
-        <g>
-          <path d={`M100 ${neckY + 14} L94 ${neckY + 26} M100 ${neckY + 14} L106 ${neckY + 26}`} stroke="#2a6fdb" stroke-width="4" />
-          <circle cx="100" cy={neckY + 32} r="8" fill={GOLD} />
-        </g>
-      )}
-      {stage >= 5 && (
-        <g>
-          <path d={species === 'sprout' ? 'M84 30 L88 16 L96 26 L100 12 L104 26 L112 16 L116 30 Z' : 'M80 60 L84 42 L93 54 L100 38 L107 54 L116 42 L120 60 Z'} fill={GOLD} />
-          <path d="M40 60 l4 10 l10 4 l-10 4 l-4 10 l-4 -10 l-10 -4 l10 -4 Z" fill={GOLD} stroke-width="2" />
-          <path d="M160 40 l3 7 l7 3 l-7 3 l-3 7 l-3 -7 l-7 -3 l7 -3 Z" fill={GOLD} stroke-width="2" />
-        </g>
-      )}
+    <g>
+      <circle cx={100 - a.eyeDX} cy={a.eyeY} r={a.eyeR} fill={dark ? '#121212' : 'rgba(255,255,255,0.18)'} />
+      <circle cx={100 + a.eyeDX} cy={a.eyeY} r={a.eyeR} fill={dark ? '#121212' : 'rgba(255,255,255,0.18)'} />
+      <path d={`M${100 - a.eyeDX + a.eyeR} ${a.eyeY} L${100 + a.eyeDX - a.eyeR} ${a.eyeY}`} fill="none" />
     </g>
   );
 }
 
-export function Pet({ species, stage, size = 160 }: { species: Species; stage: number; size?: number }) {
-  const s = SCALE[stage] ?? 1;
+const NO_OUTFIT: Outfit = { hat: 'none', neck: 'none', face: 'none' };
+
+export function Pet({ species, stage, outfit = NO_OUTFIT, size = 160 }: { species: Species; stage: number; outfit?: Outfit; size?: number }) {
+  const s = SCALE[stage] || 0.5;
+  const a = anchors(species, stage);
   return (
     <svg width={size} height={size} viewBox="0 0 200 200" role="img" aria-label={`${SPECIES.find((x) => x.id === species)?.name}, stage ${stage + 1}`}>
       <ellipse cx="100" cy="186" rx="52" ry="7" fill="rgba(0,0,0,0.12)" />
       {stage === 0 && species !== 'sprout' ? (
         <Egg species={species} />
       ) : (
-        <g transform={`translate(100 186) scale(${species === 'sprout' && stage === 0 ? 0.5 : s || 0.5}) translate(-100 -186)`}>
+        <g transform={`translate(100 186) scale(${s}) translate(-100 -186)`}>
+          {outfit.neck === 'cape' && species !== 'sprout' && <Cape y={a.neckY} />}
           {species === 'fox' && <Fox />}
           {species === 'owl' && <Owl />}
           {species === 'sprout' && <Sprout stage={stage} />}
-          <Extras stage={stage} species={species} />
+          <g stroke="#121212" stroke-width="3" stroke-linejoin="round">
+            <NeckPart kind={outfit.neck} y={a.neckY} />
+            <FacePart kind={outfit.face} a={a} />
+            <HatPart kind={outfit.hat} a={a} />
+          </g>
+        </g>
+      )}
+      {stage >= 5 && (
+        <g stroke="#121212" stroke-width="2" stroke-linejoin="round" fill={GOLD}>
+          <path d="M34 60 l4 10 l10 4 l-10 4 l-4 10 l-4 -10 l-10 -4 l10 -4 Z" />
+          <path d="M164 40 l3 7 l7 3 l-7 3 l-3 7 l-3 -7 l-7 -3 l7 -3 Z" />
+          <path d="M160 120 l3 7 l7 3 l-7 3 l-3 7 l-3 -7 l-7 -3 l7 -3 Z" />
         </g>
       )}
     </svg>
