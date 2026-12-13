@@ -69,17 +69,41 @@ const readHash = () => location.hash.replace(/^#\/?/, '');
 function useRoute(): string {
   const [route, setRoute] = useState(readHash());
   useEffect(() => {
+    // Every history entry gets an index. Arriving at a NEW entry starts at the top; going back or forward to
+    // an entry restores where you were on it (retried briefly while the page re-renders its content).
+    let idx: number = typeof history.state?.idx === 'number' ? history.state.idx : 0;
+    if (typeof history.state?.idx !== 'number') history.replaceState({ ...(history.state ?? {}), idx }, '');
+    let top = idx;
+    const pos = new Map<number, number>();
+    const onScroll = () => {
+      pos.set(idx, window.scrollY);
+      hideTip();
+    };
     const on = () => {
       sessionStorage.setItem('fl.nav', '1');
       setRoute(readHash());
       hideTip();
-      window.scrollTo(0, 0);
+      const st = history.state;
+      if (st && typeof st.idx === 'number' && pos.has(st.idx)) {
+        idx = st.idx;
+        const y = pos.get(idx)!;
+        let tries = 0;
+        const restore = () => {
+          window.scrollTo({ top: y, behavior: 'instant' as ScrollBehavior });
+          if (Math.abs(window.scrollY - y) > 4 && ++tries < 20) setTimeout(restore, 100);
+        };
+        requestAnimationFrame(restore);
+      } else {
+        idx = ++top;
+        history.replaceState({ ...(st ?? {}), idx }, '');
+        window.scrollTo({ top: 0, behavior: 'instant' as ScrollBehavior });
+      }
     };
     window.addEventListener('hashchange', on);
-    window.addEventListener('scroll', hideTip, { passive: true });
+    window.addEventListener('scroll', onScroll, { passive: true });
     return () => {
       window.removeEventListener('hashchange', on);
-      window.removeEventListener('scroll', hideTip);
+      window.removeEventListener('scroll', onScroll);
     };
   }, []);
   return route.split('?')[0];
@@ -449,7 +473,12 @@ function App() {
     ) : (
       <BoardPage ctx={ctx} />
     );
-  return <Frame ctx={ctx} route={route} page={page} notice={notice} onDismiss={() => setNotice(null)} />;
+  // The nav highlights the page actually shown (a route that isn't available falls back to the table).
+  const shownRoute =
+    (route === 'stats' && member) || (route === 'goal' && goalOn) || (route === 'me' && !member) || route === 'settings' || (route === 'usage' && owner) || (route === 'awards' && (member || guest?.personId))
+      ? route
+      : 'board';
+  return <Frame ctx={ctx} route={shownRoute} page={page} notice={notice} onDismiss={() => setNotice(null)} />;
 }
 
 /** Back to wherever you came from on this site (the hash routes are real history entries); the table otherwise. */
@@ -488,7 +517,7 @@ function Frame({
         {ctx && (
           <nav class="nav">
             {link('board', 'Table')}
-            {member ? link('stats', 'Stats') : ctx.guest?.personId ? link('me', 'Me') : null}
+            {member ? link('stats', 'My stats') : ctx.guest?.personId ? link('me', 'My stats') : null}
             {(member || ctx.guest?.personId) && link('awards', 'Achievements')}
             {member && ctx.prefs.goalEnabled && link('goal', 'Goal')}
             {link('settings', 'Settings')}

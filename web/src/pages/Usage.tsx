@@ -138,7 +138,7 @@ function Inbox() {
       {data.hidden.length > 0 && (
         <div class="section">
           <div class="section-head">
-            <h2>Removed from boards</h2>
+            <h2>Removed from tables</h2>
           </div>
           <ul class="timeline">
             {data.hidden.map((h) => (

@@ -9,6 +9,7 @@ export function SettingsPage({ ctx }: { ctx: Ctx }) {
     <div style={{ maxWidth: 660 }}>
       {ctx.member ? <MemberSettings ctx={ctx} /> : <GuestSettings ctx={ctx} />}
       {ctx.joined.length > 0 && <Leagues ctx={ctx} />}
+      <RejoinMain ctx={ctx} />
       {ctx.owner && <OwnerSection ctx={ctx} />}
       <Device ctx={ctx} />
     </div>
@@ -236,8 +237,31 @@ function GuestSettings({ ctx }: { ctx: Ctx }) {
   );
 }
 
+function RejoinMain({ ctx }: { ctx: Ctx }) {
+  if (!ctx.member || ctx.joined.some((j) => j.code === 'public') || !localStorage.getItem('fl.leftPublic')) return null;
+  const rejoin = async () => {
+    const info = await api.league('public').catch(() => null);
+    if (!info) return;
+    localStorage.removeItem('fl.leftPublic');
+    await ctx.setJoined([...ctx.joined, { code: 'public', info, personId: null }]);
+  };
+  return (
+    <div class="section">
+      <div class="section-head">
+        <h2>Main league</h2>
+      </div>
+      <button class="btn quiet" onClick={rejoin}>
+        Rejoin the main league
+      </button>
+    </div>
+  );
+}
+
 function Leagues({ ctx }: { ctx: Ctx }) {
   const leave = async (code: string) => {
+    const j = ctx.joined.find((x) => x.code === code);
+    const last = !ctx.member && ctx.joined.length <= 1;
+    if (!confirm(`Leave ${j ? possessive(j.info.ownerName) : 'this'} league?${last ? ' It is your only league, so this also clears this device.' : ' You can join again later.'}`)) return;
     if (code === 'public') localStorage.setItem('fl.leftPublic', '1');
     await ctx.setJoined(ctx.joined.filter((j) => j.code !== code));
     if (!ctx.member && ctx.joined.length <= 1) await ctx.forget();

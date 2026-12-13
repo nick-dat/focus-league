@@ -41,14 +41,14 @@ export function ContactPage({ ctx }: { ctx: Ctx }) {
       <h1>Say hi, suggest something, or ask to be removed.</h1>
       <p>
         Focus League is a free volunteer project. Ideas and bug reports are very welcome. If you'd rather not appear on the tables, ask here and
-        you'll be removed from every board.
+        you'll be removed from every table.
       </p>
       <form onSubmit={send}>
         <div class="field">
           <label for="k">What's it about?</label>
           <select id="k" class="input" value={kind} onChange={(e) => setKind((e.target as HTMLSelectElement).value as typeof kind)}>
             <option value="idea">A suggestion or a bug</option>
-            <option value="remove">Remove me from the boards</option>
+            <option value="remove">Remove me from all tables</option>
             <option value="other">Something else</option>
           </select>
         </div>

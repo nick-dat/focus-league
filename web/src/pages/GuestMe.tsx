@@ -18,8 +18,8 @@ export function GuestMePage({ ctx }: { ctx: Ctx }) {
 
   return (
     <div>
-      <div class="label">Playing as</div>
-      <h1>{a?.name ?? (meId ? (all ? 'Not on this table any more' : '…') : 'Spectator')}</h1>
+      <div class="label">You are</div>
+      <h1>{a?.name ?? (meId ? (all ? 'Not on this table any more' : '…') : 'Just looking')}</h1>
       {!meId && (
         <p class="lede">
           <a href="#/settings">Pick yourself</a> to see your numbers.

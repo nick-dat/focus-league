@@ -190,8 +190,8 @@ export function AwardsPage({ ctx }: { ctx: Ctx }) {
 
   return (
     <div>
-      <div class="label">Achievements · {name}</div>
-      <h1>Trophy case</h1>
+      <div class="label">Trophy case · {name}</div>
+      <h1>Achievements</h1>
       <div class="figures" style={{ marginTop: 18 }}>
         <div>
           <div class="label">Titles</div>
@@ -278,7 +278,7 @@ export function AwardsPage({ ctx }: { ctx: Ctx }) {
                   {a.done ? (
                     <div class="w">✓ {a.when ?? 'unlocked'}</div>
                   ) : a.needsKey ? (
-                    <div class="w">needs your key</div>
+                    <div class="w">Needs your Focusmate key</div>
                   ) : a.progress ? (
                     <>
                       <div class="bar">

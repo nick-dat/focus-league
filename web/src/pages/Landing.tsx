@@ -2,7 +2,7 @@ import { ThemeButton } from '../theme';
 import { useEffect, useState } from 'preact/hooks';
 import type { LeagueInfo } from '../../../shared/types';
 import { api } from '../api';
-import { possessive } from '../prefs';
+import { possessive, shortName } from '../prefs';
 import { NamePicker } from './FindYourself';
 import { FmError } from '../fm';
 import type { Ctx } from '../main';
@@ -132,7 +132,7 @@ export function Landing({ ctx, notice, onReady }: { ctx: Ctx; notice: string | n
             <h2>Find yourself</h2>
             <p class="muted" style={{ margin: '6px 0 12px' }}>
               {info
-                ? `The main table is ${possessive(info.ownerName)} league: ${info.ids.length} people. Type your Focusmate name and pick yourself. That's it.`
+                ? `The main league is a public table of ${info.ids.length} Focusmate members, the favorites of ${shortName(info.ownerName)}, who runs this site. Type your Focusmate name and tap yourself.`
                 : failed
                   ? "Couldn't load the main table."
                   : 'Loading the main table…'}
@@ -148,7 +148,7 @@ export function Landing({ ctx, notice, onReady }: { ctx: Ctx; notice: string | n
             {info && <NamePicker ctx={ctx} info={info} onPick={join} hint="Not one of them? Look around anyway, or add your key below to race your own favorites." />}
             {info && (
               <button class="linkish" style={{ marginTop: 12 }} onClick={() => join(null)}>
-                Not on it? Just look around
+                Not on the list? Look around anyway
               </button>
             )}
           </div>

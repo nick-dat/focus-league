@@ -85,7 +85,7 @@ export function FindYourself({ ctx, league }: { ctx: Ctx; league: Joined }) {
         </div>
       </header>
       <div class="landing">
-        <div class="label">You're invited to {possessive(league.info.ownerName)} league</div>
+        <div class="label">{league.code === 'public' ? `${possessive(league.info.ownerName)} league` : `You're invited to ${possessive(league.info.ownerName)} league`}</div>
         <h1 class="display">Find yourself on the table.</h1>
         <p class="lede">Type your Focusmate name and pick yourself. No sign-up and no key needed.</p>
         <NamePicker ctx={ctx} info={league.info} onPick={pick} hint="If you're not one of them, just look around." />

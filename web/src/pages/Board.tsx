@@ -22,27 +22,8 @@ function Move({ row }: { row: BoardRow }) {
   return <td class="mv same" title="Same place as this time yesterday">–</td>;
 }
 
-/** Ring around your place: how much of the league you're ahead of. */
-function Ring({ share, label, num, of }: { share: number; label: string; num: string; of: string }) {
-  const r = 64;
-  const c = 2 * Math.PI * r;
-  return (
-    <div class="pc-ring">
-      <svg viewBox="0 0 150 150" aria-hidden="true">
-        <circle class="track" cx="75" cy="75" r={r} fill="none" stroke-width="13" />
-        <circle class="arc" cx="75" cy="75" r={r} fill="none" stroke-width="13" stroke-linecap="round" stroke-dasharray={c} stroke-dashoffset={c * (1 - Math.max(0.02, Math.min(1, share)))} />
-      </svg>
-      <div class="in">
-        <span class="lbl">{label}</span>
-        <span class="num">{num}</span>
-        <span class="of">{of}</span>
-      </div>
-    </div>
-  );
-}
-
-export function useBoard(ctx: Ctx, league: League | undefined, period: Period) {
-  const [got, setGot] = useState<{ key: string; board: BoardResponse } | null>(null);
+export function useBoard(ctx: Ctx, league: League | undefined, period: Period, retry = 0) {
+  const [got, setGot] = useState<{ key: string; leagueKey: string; board: BoardResponse } | null>(null);
   const [loading, setLoading] = useState(true);
   const [failed, setFailed] = useState(false);
   const ids = league?.ids.join(',') ?? '';
@@ -51,11 +32,12 @@ export function useBoard(ctx: Ctx, league: League | undefined, period: Period) {
     if (!league || !league.ids.length) return setLoading(false);
     let alive = true;
     setLoading(true);
+    setFailed(false);
     api
       .board(league.ids, period, ctx.tz, ctx.prefs.weekStart)
       .then((b) => {
         if (!alive) return;
-        setGot({ key, board: b });
+        setGot({ key, leagueKey: league.key, board: b });
         setFailed(false);
       })
       .catch(() => alive && setFailed(true))
@@ -63,16 +45,18 @@ export function useBoard(ctx: Ctx, league: League | undefined, period: Period) {
     return () => {
       alive = false;
     };
-  }, [key, ctx.tick]);
-  // Never show the previous league's or period's table as if it were this one.
-  const board = got && got.key === key ? got.board : null;
-  return { board, loading: loading || !board, failed };
+  }, [key, ctx.tick, retry]);
+  // While a new table loads, keep showing the previous one (dimmed) so the page doesn't jump.
+  // The page reads labels from the table actually shown, so nothing is mislabelled.
+  const fresh = !!got && got.key === key;
+  return { board: got?.board ?? null, shownLeague: got?.leagueKey ?? league?.key, stale: !fresh, loading: loading || !fresh, failed };
 }
 
 export function BoardPage({ ctx }: { ctx: Ctx }) {
   const [period, setPeriod] = useState<Period>(() => (PERIODS.includes(localStorage.getItem('fl.period') as Period) ? (localStorage.getItem('fl.period') as Period) : 'week'));
 
   const [showTies, setShowTies] = useState(false);
+  const [retry, setRetry] = useState(0);
   const [open, setOpen] = useState<Set<string>>(new Set()); // rows whose details are shown (several at once)
   const toggle = (id: string, force?: boolean) =>
     setOpen((cur) => {
@@ -93,19 +77,23 @@ export function BoardPage({ ctx }: { ctx: Ctx }) {
   useEffect(() => {
     localStorage.setItem('fl.period', period);
   }, [period, league?.key]);
-  const { board, loading, failed } = useBoard(ctx, league, period);
+  const { board, shownLeague, stale, loading, failed } = useBoard(ctx, league, period, retry);
+  const shown = ctx.leagues.find((l) => l.key === shownLeague) ?? league; // the league of the table on screen
+  const sp = board?.period ?? period; // the period of the table on screen
 
   // Names of people the board doesn't know yet (only possible with your own key).
   const rows = board?.rows ?? [];
   const ranked = rows.filter((r) => r.rank != null);
   const unranked = rows.filter((r) => r.rank == null);
-  const meId = league?.meId ?? null;
+  const meId = shown?.meId ?? null;
   const me = rows.find((r) => r.id === meId);
   const above = me?.rank != null ? ranked[me.rank - 2] : undefined;
   const leader = ranked[0];
   const partners = ctx.member?.partners ?? {};
-  const word = PERIOD_WORD[period];
+  const word = PERIOD_WORD[sp];
   const move = me?.rank != null && me.prevRank != null ? me.prevRank - me.rank : 0;
+  const periodLabel = sp === 'all' ? 'All time' : sp === 'today' ? 'Today' : `This ${sp}`;
+  const pickMe = () => ctx.guest && ctx.setJoined(ctx.joined.map((j) => (j.code === ctx.guest!.code ? { ...j, personId: null, asked: false } : j)));
 
   if (!league)
     return (
@@ -119,76 +107,82 @@ export function BoardPage({ ctx }: { ctx: Ctx }) {
     <div>
       {/* ---------- where you stand ---------- */}
       {me && me.rank != null ? (
-        <section class={`place-card ${me.rank === 1 ? 'm1' : ''}`} aria-label="Your place">
-          <Ring share={ranked.length > 1 ? (ranked.length - me.rank) / (ranked.length - 1) : 1} label="Place" num={String(me.rank)} of={`of ${ranked.length}`} />
-          <div class="pc-body">
-            <div class="pc-top">
-              {period === 'all' ? 'All time' : PERIOD_TAB[period] === 'Today' ? 'Today' : `This ${period}`} · <b>{league.title}</b>
-            </div>
-            {above ? (
-              <p class="pc-head">
-                {(above.value - me.value + 1).toLocaleString()} more to pass {shortName(above.name)}
-              </p>
-            ) : (
-              <p class="pc-head">You're in first place</p>
-            )}
-            <p class="pc-sub">
-              {above
-                ? ranked.length > 1
-                  ? `Ahead of ${Math.round(((ranked.length - me.rank) / ranked.length) * 100)}% of the league`
-                  : ''
-                : ranked[1]
-                  ? `${(me.value - ranked[1].value).toLocaleString()} ahead of ${shortName(ranked[1].name)}`
-                  : 'Nobody else yet'}
-            </p>
-            <div class="pc-stats">
-              <div>
-                <span class="k">{period === 'all' ? 'Sessions in total' : `Sessions ${word}`}</span>
-                <span class="v">{me.value.toLocaleString()}</span>
-              </div>
-              {period !== 'today' && me.today != null && (
-                <div>
-                  <span class="k">Today</span>
-                  <span class="v">{me.today ? `+${me.today}` : '0'}</span>
-                </div>
-              )}
-              {move !== 0 && (
-                <div>
-                  <span class="k">Since yesterday</span>
-                  <span class={`v ${move > 0 ? 'up' : 'down'}`}>{move > 0 ? `▲ ${move}` : `▼ ${-move}`}</span>
-                </div>
-              )}
-            </div>
-            <button class="linkish pc-jump" onClick={jumpToMe}>
-              Show me in the table ↓
-            </button>
+        <section class={`place-card ${me.rank <= 3 ? `m${me.rank}` : ''}`} aria-label="Your place">
+          <div class="pc-top">
+            <span>
+              {periodLabel} · <b>{shown.title}</b>
+            </span>
+            <span class="pc-pill">{me.rank === 1 ? 'Leader' : me.rank <= 3 ? 'Podium' : `Top ${Math.max(1, Math.ceil((me.rank / ranked.length) * 100))}%`}</span>
           </div>
+          <div class="pc-main">
+            <div class="pc-place">
+              <span class="pc-lbl">Your place</span>
+              <span class="pc-num">{me.rank}</span>
+            </div>
+            <span class="pc-of">of {ranked.length}</span>
+          </div>
+          <div class="pc-tiles">
+            <div class="tile">
+              <span class="k">{sp === 'all' ? 'Sessions in total' : `Sessions ${word}`}</span>
+              <span class="v">{me.value.toLocaleString()}</span>
+            </div>
+            {move !== 0 ? (
+              <div class="tile">
+                <span class="k">Since yesterday</span>
+                <span class={`v ${move > 0 ? 'up' : 'down'}`}>{move > 0 ? `▲ ${move}` : `▼ ${-move}`}</span>
+              </div>
+            ) : (
+              <div class="tile">
+                <span class="k">Today</span>
+                <span class="v">{me.today ? `+${me.today}` : '0'}</span>
+              </div>
+            )}
+            {above ? (
+              <div class="tile hot">
+                <span class="k">To pass {shortName(above.name)}</span>
+                <span class="v">{(above.value - me.value + 1).toLocaleString()} more</span>
+              </div>
+            ) : ranked[1] ? (
+              <div class="tile hot">
+                <span class="k">Ahead of {shortName(ranked[1].name)}</span>
+                <span class="v">by {(me.value - ranked[1].value).toLocaleString()}</span>
+              </div>
+            ) : null}
+          </div>
+          <button class="linkish pc-jump" onClick={jumpToMe}>
+            Show me in the table ↓
+          </button>
         </section>
       ) : me ? (
         <section class="place-card waiting" aria-label="Your place">
-          <Ring share={0} label="Place" num="–" of={`of ${ranked.length}`} />
-          <div class="pc-body">
-            <div class="pc-top">
-              {period === 'all' ? 'All time' : period === 'today' ? 'Today' : `This ${period}`} · <b>{league.title}</b>
-            </div>
-            <p class="pc-none">Not on the table yet</p>
-            <p class="pc-sub" style={{ margin: 0 }}>
-              Complete a session to get on {period === 'today' ? "today's" : period === 'all' ? 'the' : `${word}'s`} table.
-              {leader ? ` ${shortName(leader.name)} leads with ${plural(leader.value, 'session')}.` : ''}
-            </p>
+          <div class="pc-top">
+            <span>
+              {periodLabel} · <b>{shown.title}</b>
+            </span>
           </div>
+          <p class="pc-none">Not on the table yet</p>
+          <p class="pc-sub">
+            Complete a session to get on {sp === 'today' ? "today's" : sp === 'all' ? 'the' : `${word}'s`} table.
+            {leader ? ` ${shortName(leader.name)} leads with ${plural(leader.value, 'session')}.` : ''}
+          </p>
         </section>
       ) : (
         <section class="hero">
-          <h1 style={{ marginBottom: 4 }}>{league.title}</h1>
+          <h1 style={{ marginBottom: 4 }}>{shown.title}</h1>
           {ctx.guest && !ctx.guest.personId && (
             <p class="lede" style={{ marginBottom: 0 }}>
-              <a href="#/settings">Pick yourself</a> to see your place.
+              <button class="linkish big-link" onClick={pickMe}>
+                Pick yourself
+              </button>{' '}
+              to see your place.
             </p>
           )}
-          {meId && board && !ctx.member && (
+          {meId && board && !stale && !ctx.member && (
             <p class="lede" style={{ marginBottom: 0 }}>
-              You're not on this table any more. <a href="#/settings">Pick yourself again</a>.
+              You're not on this table any more.{' '}
+              <button class="linkish big-link" onClick={pickMe}>
+                Pick yourself again
+              </button>
             </p>
           )}
         </section>
@@ -218,7 +212,7 @@ export function BoardPage({ ctx }: { ctx: Ctx }) {
       {board?.trackingSince && (
         <div class="note">
           Counting began {new Date(board.trackingSince).toLocaleString('en-GB', { weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })}.
-          Until a full {period === 'today' ? 'day' : period} has been tracked, everyone is counted from that moment, so the race is fair.
+          Until a full {sp === 'today' ? 'day' : sp} has been tracked, everyone is counted from that moment, so the race is fair.
         </div>
       )}
       {board && board.pending > 0 && (
@@ -226,10 +220,18 @@ export function BoardPage({ ctx }: { ctx: Ctx }) {
           Adding {plural(board.pending, 'person')} to the table. They appear within a few minutes.
         </div>
       )}
-      {failed && !board && <div class="err">Could not load the table. It will retry in a minute.</div>}
+      {failed && (
+        <div class="err">
+          {board ? "Couldn't refresh the table, showing the last counts." : "Couldn't load the table."}{' '}
+          <button class="linkish" onClick={() => setRetry((n) => n + 1)}>
+            Try again
+          </button>
+        </div>
+      )}
+      {!board && loading && !failed && <p class="muted">Loading the table…</p>}
 
       {/* ---------- the table ---------- */}
-      <div style={{ opacity: loading && !board ? 0.5 : 1 }}>
+      <div class={stale ? 'is-stale' : ''}>
         <table class="table">
           <thead>
             <tr>
@@ -238,8 +240,8 @@ export function BoardPage({ ctx }: { ctx: Ctx }) {
                 <span class="sr">Change</span>
               </th>
               <th>Name</th>
-              <th class="today r">{period === 'today' ? '' : 'Today'}</th>
-              <th class="val r">{period === 'all' ? 'Total' : 'Sessions'}</th>
+              <th class="today r">{sp === 'today' ? '' : 'Today'}</th>
+              <th class="val r">{sp === 'all' ? 'Total' : 'Sessions'}</th>
             </tr>
           </thead>
           <tbody>
@@ -252,7 +254,21 @@ export function BoardPage({ ctx }: { ctx: Ctx }) {
                 <tr
                   class={`pick ${isMe ? 'me' : ''} ${r.rank! <= 3 ? 'lead' : ''} ${podium ? 'podium' : ''} ${open.has(r.id) ? 'open' : ''}`}
                   data-id={r.id}
-                  onClick={() => (isMe && !open.has(r.id) ? jumpToMe() : toggle(r.id))}
+                  tabIndex={0}
+                  aria-expanded={open.has(r.id)}
+                  onClick={(e) => {
+                    // Your row sticks to the screen edge. When it's stuck there, a click jumps to your real place.
+                    const tr = e.currentTarget as HTMLTableRowElement;
+                    const stuck = isMe && Math.abs(tr.cells[0].getBoundingClientRect().top - tr.getBoundingClientRect().top) > 2;
+                    if (stuck) return jumpToMe();
+                    toggle(r.id);
+                  }}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' || e.key === ' ') {
+                      e.preventDefault();
+                      toggle(r.id);
+                    }
+                  }}
                   title={isMe ? 'Show my numbers' : 'Show their numbers'}
                 >
                   <td class="pos">
@@ -267,12 +283,12 @@ export function BoardPage({ ctx }: { ctx: Ctx }) {
                   <td class="nm">
                     {r.name}
                     <span class="sub">
-                      {[isMe ? 'You' : shared ? `${plural(shared, 'session')} together` : '', period !== 'all' && r.counts ? `${r.counts.all.toLocaleString()} total` : '']
+                      {[isMe ? 'You' : shared ? `${plural(shared, 'session')} together` : '', sp !== 'all' && r.counts ? `${r.counts.all.toLocaleString()} total` : '']
                         .filter(Boolean)
                         .join(' · ')}
                     </span>
                   </td>
-                  <td class={`today r ${r.today ? 'on' : ''}`}>{period === 'today' || r.today == null ? '' : r.today ? `+${r.today}` : '·'}</td>
+                  <td class={`today r ${r.today ? 'on' : ''}`}>{sp === 'today' || r.today == null ? '' : r.today ? `+${r.today}` : '·'}</td>
                   <td class="val r">{r.value.toLocaleString()}</td>
                 </tr>
                 {open.has(r.id) && r.counts && (
@@ -280,7 +296,7 @@ export function BoardPage({ ctx }: { ctx: Ctx }) {
                     <td colSpan={5}>
                       <div class="detail-grid">
                         {(['today', 'week', 'month', 'all'] as Period[]).map((p) => (
-                          <div class={p === period ? 'cur' : ''}>
+                          <div class={p === sp ? 'cur' : ''}>
                             <span class="k">{p === 'all' ? 'All time' : p === 'today' ? 'Today' : `This ${p}`}</span>
                             <span class="v">{r.counts[p] == null ? '–' : r.counts[p]!.toLocaleString()}</span>
                           </div>
@@ -295,13 +311,13 @@ export function BoardPage({ ctx }: { ctx: Ctx }) {
           </tbody>
         </table>
         {board && !failed && board.pending === 0 && ranked.length === 0 && (
-          <p class="muted">Nobody has a session {period === 'all' ? 'yet' : `${word} yet`}. The first one takes the lead.</p>
+          <p class="muted">Nobody has a session {sp === 'all' ? 'yet' : `${word} yet`}. The first one takes the lead.</p>
         )}
 
         {unranked.length > 0 && (
           <details class="unranked">
             <summary>
-              Not on the table yet ({unranked.length}) <span class="muted">· no sessions {period === 'all' ? 'yet' : word}</span>
+              Not on the table yet ({unranked.length}) <span class="muted">· no sessions {sp === 'all' ? 'yet' : word}</span>
             </summary>
             <ul>
               {unranked.map((r) => (
@@ -311,9 +327,20 @@ export function BoardPage({ ctx }: { ctx: Ctx }) {
           </details>
         )}
 
+        {board && ranked.length + unranked.length === 1 && (
+          <p class="muted">
+            Only you here so far. People you mark as favorites on Focusmate appear here automatically.
+          </p>
+        )}
+        {ranked.length > 0 && (
+          <p class="legend">
+            Tap a person to see their numbers · ▲▼ places moved since yesterday · +2 sessions today · = tied
+          </p>
+        )}
+
         <div class="board-foot">
           <span>
-            {board?.checkedAt ? `Counts checked ${timeAgo(board.checkedAt)}` : 'Counts are being checked'} · refreshed after every session end
+            {board?.checkedAt ? `Updated ${timeAgo(board.checkedAt)}.` : 'Updating…'} New sessions show up a few minutes after they end.
           </span>
           <button class="linkish" onClick={() => setShowTies(!showTies)} aria-expanded={showTies}>
             How are ties decided?
