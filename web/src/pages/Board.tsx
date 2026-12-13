@@ -66,9 +66,6 @@ export function BoardPage({ ctx }: { ctx: Ctx }) {
   const meId = league?.meId ?? null;
   const me = rows.find((r) => r.id === meId);
   const above = me?.rank != null ? ranked[me.rank - 2] : undefined;
-  const below = me?.rank != null ? ranked[me.rank] : undefined;
-  // The bar shows where you sit between the person just below you and the next place up.
-  const floor = below && below.value < (me?.value ?? 0) ? below.value : 0;
   const leader = ranked[0];
   const partners = ctx.member?.partners ?? {};
   const word = PERIOD_WORD[period];
@@ -91,10 +88,7 @@ export function BoardPage({ ctx }: { ctx: Ctx }) {
             Your place {word} · <b>{league.title}</b>
           </div>
           <div class="pc-main">
-            <div class="pc-rank">
-              {me.rank}
-              <span class="suf">{ordinal(me.rank)}</span>
-            </div>
+            <div class="pc-rank">{me.rank}</div>
             <div class="pc-of">
               out of <b>{ranked.length}</b>
               <span class="pc-badge">{me.rank === 1 ? 'Leader' : me.rank <= 3 ? 'Podium' : `Top ${Math.max(1, Math.ceil((me.rank / ranked.length) * 100))}%`}</span>
@@ -123,22 +117,7 @@ export function BoardPage({ ctx }: { ctx: Ctx }) {
               </div>
             )}
           </div>
-          {above ? (
-            <div class="pc-next" aria-hidden="true">
-              <div class="bar">
-                <div style={{ width: `${Math.max(3, Math.min(100, ((me.value - floor) / Math.max(1, above.value + 1 - floor)) * 100))}%` }} />
-              </div>
-              <div class="lbl">
-                <span>
-                  {below ? `${below.rank}${ordinal(below.rank!)} · ${below.value.toLocaleString()}` : 'Start'}
-                </span>
-                <span>
-                  {above.rank}
-                  {ordinal(above.rank!)} · {(above.value + 1).toLocaleString()}
-                </span>
-              </div>
-            </div>
-          ) : (
+          {!above && (
             <div class="pc-lead">You're first. {ranked[1] ? `${(me.value - ranked[1].value).toLocaleString()} ahead of ${shortName(ranked[1].name)}.` : ''}</div>
           )}
         </section>

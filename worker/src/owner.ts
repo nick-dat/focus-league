@@ -22,6 +22,7 @@ export async function ownerId(env: Env, key: string): Promise<string | null> {
   const me = await getMe(key);
   await setMeta(env, 'owner_id', me.userId).run();
   await setMeta(env, 'owner_name', me.name.replace(/\s*\(.*?\)\s*/g, ' ').trim() || me.name).run();
+  if (me.memberSince) await setMeta(env, 'owner_since', String(Date.parse(me.memberSince))).run();
   return me.userId;
 }
 
@@ -83,9 +84,19 @@ export async function watchOwner(env: Env, key: string, now: number): Promise<vo
 export async function syncOwnerFavorites(env: Env, key: string, now: number): Promise<void> {
   const id = await ownerId(env, key);
   if (!id) return;
-  const list = await getSessions(key, now - 364 * 1440 * MIN, now + 60 * MIN);
+  // The whole history, in one-year pieces (the API's limit), so favorites met long ago are included too.
+  let since = Number(await getMeta(env, 'owner_since'));
+  if (!since) {
+    const me = await getMe(key);
+    since = me.memberSince ? Date.parse(me.memberSince) : now - 3 * 365 * 1440 * MIN;
+    await setMeta(env, 'owner_since', String(since)).run();
+  }
   const fav = new Set<string>([id]);
-  for (const s of list) for (const u of s.users.slice(1)) if (u.isFavorite && u.userId) fav.add(u.userId);
+  const YEAR = 364 * 1440 * MIN;
+  for (let to = now + 60 * MIN, n = 0; to > since && n < 4; to -= YEAR, n++) {
+    const list = await getSessions(key, Math.max(since - 1440 * MIN, to - YEAR), to);
+    for (const s of list) for (const u of s.users.slice(1)) if (u.isFavorite && u.userId) fav.add(u.userId);
+  }
   const name = (await getMeta(env, 'owner_name')) ?? '';
   await env.DB.prepare(`UPDATE invites SET ids = ?, owner_name = CASE WHEN ? != '' THEN ? ELSE owner_name END, updated_at = ? WHERE owner_id = ? AND manage_hash = '-'`)
     .bind(JSON.stringify([...fav]), name, name, now, id)

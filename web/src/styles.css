@@ -287,7 +287,7 @@ h2 { font-stretch: 112%; font-weight: 750; font-size: 13px; text-transform: uppe
 .place-card.m3 { border-top-color: #c0773c; }
 .pc-top { font-size: 15px; color: var(--ink-2); }
 .pc-top b { color: var(--ink); font-weight: 700; }
-.pc-main { display: flex; align-items: baseline; gap: 16px; flex-wrap: wrap; margin: 2px 0 14px; }
+.pc-main { display: flex; align-items: baseline; gap: 14px; flex-wrap: wrap; margin: 4px 0 14px; }
 .pc-rank { font-stretch: 125%; font-weight: 900; font-size: 104px; line-height: 0.95; letter-spacing: -0.04em; color: var(--ink); }
 .pc-rank .suf { font-size: 40px; letter-spacing: 0; margin-left: 2px; color: var(--signal-ink); }
 .pc-of { font-size: 22px; color: var(--ink-2); display: flex; align-items: baseline; gap: 12px; flex-wrap: wrap; }

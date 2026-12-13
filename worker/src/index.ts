@@ -491,7 +491,7 @@ async function runCron(env: Env, scheduledTime: number) {
       budget -= 1;
       if (minute % 60 === 11) {
         await syncOwnerFavorites(env, key, now);
-        budget -= 1;
+        budget -= 4;
       }
     }
   } catch (e) {
