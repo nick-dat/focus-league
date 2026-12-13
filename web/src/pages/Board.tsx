@@ -73,7 +73,22 @@ export function BoardPage({ ctx }: { ctx: Ctx }) {
   const [period, setPeriod] = useState<Period>(() => (PERIODS.includes(localStorage.getItem('fl.period') as Period) ? (localStorage.getItem('fl.period') as Period) : 'week'));
 
   const [showTies, setShowTies] = useState(false);
-  const [open, setOpen] = useState<string | null>(null); // the row whose details are shown
+  const [open, setOpen] = useState<Set<string>>(new Set()); // rows whose details are shown (several at once)
+  const toggle = (id: string, force?: boolean) =>
+    setOpen((cur) => {
+      const next = new Set(cur);
+      if (force ?? !next.has(id)) next.add(id);
+      else next.delete(id);
+      return next;
+    });
+  /** Scroll to your real place in the table (your row also sticks to the screen edge) and open your numbers. */
+  const jumpToMe = () => {
+    const meRow = meId ? document.querySelector<HTMLElement>(`tr[data-id="${meId}"]`) : null;
+    if (!meRow || !meId) return;
+    toggle(meId, true);
+    const top = meRow.getBoundingClientRect().top + window.scrollY - window.innerHeight / 3;
+    window.scrollTo({ top: Math.max(0, top), behavior: 'smooth' });
+  };
   const league = ctx.leagues.find((l) => l.key === ctx.leagueKey) ?? ctx.leagues[0];
   useEffect(() => {
     localStorage.setItem('fl.period', period);
@@ -144,6 +159,9 @@ export function BoardPage({ ctx }: { ctx: Ctx }) {
                 </div>
               )}
             </div>
+            <button class="linkish pc-jump" onClick={jumpToMe}>
+              Show me in the table ↓
+            </button>
           </div>
         </section>
       ) : me ? (
@@ -232,9 +250,10 @@ export function BoardPage({ ctx }: { ctx: Ctx }) {
               return (
                 <Fragment key={r.id}>
                 <tr
-                  class={`pick ${isMe ? 'me' : ''} ${r.rank! <= 3 ? 'lead' : ''} ${podium ? 'podium' : ''} ${open === r.id ? 'open' : ''}`}
-                  onClick={() => setOpen(open === r.id ? null : r.id)}
-                  title="Show their numbers"
+                  class={`pick ${isMe ? 'me' : ''} ${r.rank! <= 3 ? 'lead' : ''} ${podium ? 'podium' : ''} ${open.has(r.id) ? 'open' : ''}`}
+                  data-id={r.id}
+                  onClick={() => (isMe && !open.has(r.id) ? jumpToMe() : toggle(r.id))}
+                  title={isMe ? 'Show my numbers' : 'Show their numbers'}
                 >
                   <td class="pos">
                     {r.rank}
@@ -256,7 +275,7 @@ export function BoardPage({ ctx }: { ctx: Ctx }) {
                   <td class={`today r ${r.today ? 'on' : ''}`}>{period === 'today' || r.today == null ? '' : r.today ? `+${r.today}` : '·'}</td>
                   <td class="val r">{r.value.toLocaleString()}</td>
                 </tr>
-                {open === r.id && r.counts && (
+                {open.has(r.id) && r.counts && (
                   <tr class="detail">
                     <td colSpan={5}>
                       <div class="detail-grid">

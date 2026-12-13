@@ -389,3 +389,4 @@ h2 { font-stretch: 112%; font-weight: 750; font-size: 13px; text-transform: uppe
   .masthead .avatar + .theme-btn { margin-left: 0; }
   .pc-head { font-size: 19px; }
 }
+.pc-jump { align-self: flex-start; font-size: 13.5px; font-weight: 650; }
