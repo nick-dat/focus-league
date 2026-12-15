@@ -1,11 +1,17 @@
 // Refreshing public lifetime counts. Focusmate counts go up when a session ENDS, and sessions end on 5-minute
-// marks, so people on recently viewed boards ("hot") are swept right after each 5-minute mark.
+// marks, so everyone on the main table, plus people on recently viewed boards ("hot"), is swept right after each
+// 5-minute mark. The main table is swept around the clock: otherwise its first visitor after a quiet spell sees
+// hour-old counts, and sessions get credited long after they ended.
 import { Env, MIN, setMeta } from './env';
 import { FocusmateError, getUser } from './focusmate';
 import { crossed } from '../../shared/achievements';
 
 const HOT_WINDOW = 20 * MIN; // viewed in the last 20 min (last_requested is written at most every 10 min)
 const PARALLEL = 6;
+const SLICE = 34; // people per minute of a sweep. Fixed, so a minute with less budget can't shift the slices and skip people.
+
+/** SQL: on the main (public) table, or viewed recently. ?1 = viewed since. */
+const HOT = `(last_requested >= ?1 OR id IN (SELECT j.value FROM invites i, json_each(i.ids) j WHERE i.is_public = 1))`;
 
 interface PersonRow {
   id: string;
@@ -60,24 +66,29 @@ async function refreshMany(env: Env, key: string, list: PersonRow[], now: number
   return { done, limited: false };
 }
 
+/** Look up one tracked person right now (one Focusmate call). Used for the site owner, every minute. */
+export async function refreshPerson(env: Env, key: string, id: string, now: number): Promise<void> {
+  const p = await env.DB.prepare(`SELECT id, name, total, status FROM people WHERE id = ? AND status = 'ok'`).bind(id).first<PersonRow>();
+  if (p) await refreshOne(env, key, p, now);
+}
+
 /** One cron tick of people refreshing, using at most `budget` Focusmate calls. */
 export async function refreshPeople(env: Env, key: string, now: number, budget: number): Promise<void> {
   const minute = Math.floor(now / MIN);
   let left = budget;
 
-  // 1. Hot people: whole sweep right after each 5-minute mark (minutes 0,1,2… of the cycle).
+  // 1. Main table and hot people: whole sweep right after each 5-minute mark (minutes 0,1,2… of the cycle).
   const hot = (
-    await env.DB.prepare(`SELECT id, name, total, status FROM people WHERE status = 'ok' AND last_requested >= ? ORDER BY id`)
+    await env.DB.prepare(`SELECT id, name, total, status FROM people WHERE status = 'ok' AND ${HOT} ORDER BY id`)
       .bind(now - HOT_WINDOW)
       .all<PersonRow>()
   ).results;
   if (hot.length) {
-    const per = Math.max(1, left - 5); // keep a little room for newly added people
-    const slices = Math.ceil(hot.length / per);
+    const slices = Math.ceil(hot.length / SLICE);
     const cycle = Math.max(5, slices);
     const k = minute % cycle;
     if (k < slices) {
-      const slice = hot.slice(k * per, (k + 1) * per);
+      const slice = hot.slice(k * SLICE, (k + 1) * SLICE);
       const r = await refreshMany(env, key, slice, now);
       left -= r.done;
       if (r.limited) return;
@@ -101,7 +112,7 @@ export async function refreshPeople(env: Env, key: string, now: number, budget: 
   if (left > 0) {
     const cold = (
       await env.DB.prepare(
-        `SELECT id, name, total, status FROM people WHERE status = 'ok' AND last_requested < ? AND bucket = ? LIMIT ?`,
+        `SELECT id, name, total, status FROM people WHERE status = 'ok' AND NOT ${HOT} AND bucket = ?2 LIMIT ?3`,
       )
         .bind(now - HOT_WINDOW, minute % 60, left)
         .all<PersonRow>()

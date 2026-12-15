@@ -9,7 +9,7 @@ import { randomToken, sha256 } from './crypto';
 import { Env, MIN, getMeta } from './env';
 import { getBoard, peekBoard } from './leaderboard';
 import { ownerId, syncOwnerFavorites, watchOwner } from './owner';
-import { maintain, refreshPeople } from './people';
+import { maintain, refreshPeople, refreshPerson } from './people';
 import { recordResults } from './results';
 
 type C = Context<{ Bindings: Env }>;
@@ -498,9 +498,11 @@ async function runCron(env: Env, scheduledTime: number) {
   const minute = Math.floor(now / MIN);
   let budget = BUDGET;
   try {
-    if (await ownerId(env, key)) {
+    const owner = await ownerId(env, key);
+    if (owner) {
       await watchOwner(env, key, now);
-      budget -= 1;
+      await refreshPerson(env, key, owner, now);
+      budget -= 2;
       if (minute % 60 === 11) {
         await syncOwnerFavorites(env, key, now);
         budget -= 4;

@@ -22,8 +22,9 @@ Live: https://focus-league.focus-league.workers.dev
 - **Cloudflare Worker** (`worker/src`) + **D1** + a cron that runs **every minute**, all on the free plan.
 - **Leaderboard:**
   - Everyone is counted the same way: the difference between snapshots of their public lifetime count.
-  - Counts rise when a session ends, and sessions end on 5-minute marks. So people on recently viewed boards are
-    re-checked right after each 5-minute mark, at 45 lookups a minute.
+  - Counts rise when a session ends, and sessions end on 5-minute marks. So everyone on the main table, and
+    people on recently viewed boards, are re-checked right after each 5-minute mark, at up to 45 lookups a minute.
+    People on other boards nobody is viewing are checked about once an hour.
 - **Ranks are unique.** Ties are broken in this order:
   1. Who got there first.
   2. Who has more in the longer period.

@@ -560,7 +560,7 @@ function Frame({
         {ctx ? (
           <span class="live">
             <i class={ctx.syncing ? 'busy' : ''} />
-            {ctx.syncing ? 'Checking Focusmate…' : member ? `Live · checked ${timeAgo(member.lastSync)}` : 'Live · updates every minute'}
+            {ctx.syncing ? 'Checking Focusmate…' : member ? `Live · checked ${timeAgo(member.lastSync)}` : 'Live · counts update every few minutes'}
           </span>
         ) : null}
         <span>
