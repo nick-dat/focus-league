@@ -5,6 +5,7 @@
 import { Env, MIN, setMeta } from './env';
 import { FocusmateError, getUser } from './focusmate';
 import { crossed } from '../../shared/achievements';
+import { validTz } from '../../shared/time';
 
 const HOT_WINDOW = 20 * MIN; // viewed in the last 20 min (last_requested is written at most every 10 min)
 const PARALLEL = 6;
@@ -18,6 +19,7 @@ interface PersonRow {
   name: string;
   total: number | null;
   status: string;
+  tz: string | null;
 }
 
 /** Look one person up and record a snapshot when their public count changed. Returns false on rate limit. */
@@ -27,14 +29,15 @@ async function refreshOne(env: Env, key: string, p: PersonRow, now: number): Pro
     const name = (u.name || '').slice(0, 80);
     const total = Number.isFinite(u.totalSessionCount) ? u.totalSessionCount : null;
     if (total == null) return true;
-    if (p.status === 'ok' && p.total === total && p.name === name) return true; // nothing changed: no writes
+    const tz = validTz(u.timeZone) ? u.timeZone : p.tz;
+    if (p.status === 'ok' && p.total === total && p.name === name && p.tz === tz) return true; // nothing changed: no writes
     const changed = p.total !== total;
     const stmts = [
       env.DB.prepare(
         `UPDATE people SET name = ?, total = ?, checked_at = ?, status = 'ok', changed_at = CASE WHEN ?4 THEN ?5 ELSE changed_at END,
-                first_snap = CASE WHEN ?4 THEN COALESCE(first_snap, ?5) ELSE first_snap END
+                first_snap = CASE WHEN ?4 THEN COALESCE(first_snap, ?5) ELSE first_snap END, tz = ?7
          WHERE id = ?6`,
-      ).bind(name, total, now, changed ? 1 : 0, now, p.id),
+      ).bind(name, total, now, changed ? 1 : 0, now, p.id, tz),
     ];
     if (changed) stmts.push(env.DB.prepare('INSERT OR REPLACE INTO snapshots (person_id, ts, total) VALUES (?, ?, ?)').bind(p.id, now, total));
     // Milestones crossed since the last check (only when we saw the count before, so the date is real).
@@ -68,7 +71,7 @@ async function refreshMany(env: Env, key: string, list: PersonRow[], now: number
 
 /** Look up one tracked person right now (one Focusmate call). Used for the site owner, every minute. */
 export async function refreshPerson(env: Env, key: string, id: string, now: number): Promise<void> {
-  const p = await env.DB.prepare(`SELECT id, name, total, status FROM people WHERE id = ? AND status = 'ok'`).bind(id).first<PersonRow>();
+  const p = await env.DB.prepare(`SELECT id, name, total, status, tz FROM people WHERE id = ? AND status = 'ok'`).bind(id).first<PersonRow>();
   if (p) await refreshOne(env, key, p, now);
 }
 
@@ -79,7 +82,7 @@ export async function refreshPeople(env: Env, key: string, now: number, budget: 
 
   // 1. Main table and hot people: whole sweep right after each 5-minute mark (minutes 0,1,2… of the cycle).
   const hot = (
-    await env.DB.prepare(`SELECT id, name, total, status FROM people WHERE status = 'ok' AND ${HOT} ORDER BY id`)
+    await env.DB.prepare(`SELECT id, name, total, status, tz FROM people WHERE status = 'ok' AND ${HOT} ORDER BY id`)
       .bind(now - HOT_WINDOW)
       .all<PersonRow>()
   ).results;
@@ -99,7 +102,7 @@ export async function refreshPeople(env: Env, key: string, now: number, budget: 
   // 2. Newly requested people (admission queue), newest requests first.
   if (left > 0) {
     const fresh = (
-      await env.DB.prepare(`SELECT id, name, total, status FROM people WHERE status = 'new' ORDER BY last_requested DESC LIMIT ?`)
+      await env.DB.prepare(`SELECT id, name, total, status, tz FROM people WHERE status = 'new' ORDER BY last_requested DESC LIMIT ?`)
         .bind(Math.max(0, left))
         .all<PersonRow>()
     ).results;
@@ -112,7 +115,7 @@ export async function refreshPeople(env: Env, key: string, now: number, budget: 
   if (left > 0) {
     const cold = (
       await env.DB.prepare(
-        `SELECT id, name, total, status FROM people WHERE status = 'ok' AND NOT ${HOT} AND bucket = ?2 LIMIT ?3`,
+        `SELECT id, name, total, status, tz FROM people WHERE status = 'ok' AND NOT ${HOT} AND bucket = ?2 LIMIT ?3`,
       )
         .bind(now - HOT_WINDOW, minute % 60, left)
         .all<PersonRow>()

@@ -1,7 +1,8 @@
 import { useEffect, useState } from 'preact/hooks';
 import { SOURCE_URL } from '../config';
 
-const UPDATED = '13 December 2026';
+const PRIVACY_UPDATED = '30 December 2026';
+const TERMS_UPDATED = '13 December 2026';
 
 function Contact({ children = 'Contact page' }: { children?: string }) {
   return <a href="#/contact">{children}</a>;
@@ -10,7 +11,7 @@ function Contact({ children = 'Contact page' }: { children?: string }) {
 export function PrivacyPage() {
   return (
     <div class="prose legal">
-      <div class="label">Privacy Policy · last updated {UPDATED}</div>
+      <div class="label">Privacy Policy · last updated {PRIVACY_UPDATED}</div>
       <h1>Privacy Policy</h1>
 
       <div class="summary">
@@ -21,7 +22,7 @@ export function PrivacyPage() {
             only in your own browser.
           </li>
           <li>
-            About people shown on the tables, our servers hold only their Focusmate user ID, display name and session count, when that
+            About people shown on the tables, our servers hold only their Focusmate user ID, display name, time zone and session count, when that
             count changed, and figures derived from it.
           </li>
           <li>No accounts, no advertising, no tracking cookies, no analytics services, and no data is sold or shared for marketing.</li>
@@ -57,14 +58,15 @@ export function PrivacyPage() {
       <h3>3.1 People on the tables</h3>
       <ul>
         <li>
-          <b>What:</b> the Focusmate user ID, public display name and lifetime session count of each person on, or requested for, a table;
+          <b>What:</b> the Focusmate user ID, public display name, time zone and lifetime session count of each person on, or requested for, a table;
           the times at which that count changed (to within about five minutes); and figures derived from it: daily, weekly and monthly counts,
           the final places of shared leagues after each day, week and month, and the dates on which session milestones were reached.
         </li>
         <li>
           <b>How people come to be on a table:</b> the main table lists the Focusmate members the site owner has marked as favourites. Other
           tables list the favourites of the member who views them, or of the member who created the invite link. The Focusmate IDs come from
-          those members; the display name and session count are then retrieved from Focusmate's API using the site owner's API key.
+          those members; the display name, time zone and session count are then retrieved from Focusmate's API using the site owner's API key.
+          The time zone is used only to start each person's day, week and month at their own midnight. It is never shown to other people.
         </li>
         <li>
           <b>What we never receive:</b> the sessions, partners, schedules or task titles of visitors or of people on the tables. The only
@@ -76,8 +78,8 @@ export function PrivacyPage() {
         </li>
         <li>
           <b>Legal basis:</b> our legitimate interest, and that of the members who use the tables, in running a free community leaderboard
-          (Article 6(1)(f) GDPR). The information is limited to a display name and a session count that Focusmate makes available to its
-          members through its API. We show it, and daily, weekly and monthly figures derived from it, to anyone who opens a table. It contains
+          (Article 6(1)(f) GDPR). The information is limited to a display name, a time zone and a session count that Focusmate makes available to its
+          members through its API. We show the name and count, and daily, weekly and monthly figures derived from it, to anyone who opens a table. It contains
           no sensitive data and no session content, is not used for advertising, profiling or automated decisions, and anyone can object and
           be removed at any time (section 8).
         </li>
@@ -95,8 +97,8 @@ export function PrivacyPage() {
         any access to your key or this data.</b>
       </p>
       <p>
-        To show your tables, your browser sends our server the Focusmate IDs of the people on them (yours included, unmarked), with your time
-        zone and week settings. The server does not store the list or connect it to you; IDs it does not yet know are added, individually, to
+        To show your tables, your browser sends our server the Focusmate IDs of the people on them (yours included, unmarked), with your
+        choice of first day of the week. The server does not store the list or connect it to you; IDs it does not yet know are added, individually, to
         the set of people whose public count it tracks (section 3.1).
       </p>
 
@@ -157,7 +159,7 @@ export function PrivacyPage() {
         </li>
         <li>
           <b>Focusmate Inc.</b> receives requests from your browser if you add your key, under Focusmate's own terms and privacy policy. Our
-          server also asks Focusmate's API for the public name and count of each person on a table.
+          server also asks Focusmate's API for the public name, time zone and count of each person on a table.
         </li>
         <li>Public tables are visible to anyone who opens them, and invite leagues to anyone who has the link.</li>
       </ul>
@@ -173,7 +175,7 @@ export function PrivacyPage() {
         </thead>
         <tbody>
           <tr>
-            <td>People on tables: name, count, recorded places and milestone dates</td>
+            <td>People on tables: name, time zone, count, recorded places and milestone dates</td>
             <td>
               As long as the person is on a table in use. Deleted automatically 30 days after anyone last viewed them; people in an invite
               league stay while the link exists.
@@ -228,7 +230,7 @@ export function PrivacyPage() {
         answer within one month, which may be extended where the law allows for complex requests.
       </p>
       <p>
-        When we remove you, we delete your name, counts and recorded results, and any invite links you created, and stop showing you on every
+        When we remove you, we delete your name, time zone, counts and recorded results, and any invite links you created, and stop showing you on every
         table. Your Focusmate ID is kept on a block list so that you are not added again.
       </p>
       <p>
@@ -263,7 +265,7 @@ export function PrivacyPage() {
 export function TermsPage() {
   return (
     <div class="prose legal">
-      <div class="label">Terms of Use · last updated {UPDATED}</div>
+      <div class="label">Terms of Use · last updated {TERMS_UPDATED}</div>
       <h1>Terms of Use</h1>
       <p>These terms govern use of Focus League (the “site”).</p>
 

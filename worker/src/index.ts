@@ -11,6 +11,7 @@ import { getBoard, peekBoard } from './leaderboard';
 import { ownerId, syncOwnerFavorites, watchOwner } from './owner';
 import { maintain, refreshPeople, refreshPerson } from './people';
 import { recordResults } from './results';
+import { validTz } from '../../shared/time';
 
 type C = Context<{ Bindings: Env }>;
 const app = new Hono<{ Bindings: Env }>();
@@ -105,16 +106,6 @@ function cleanIds(v: unknown): string[] | null {
   return [...out];
 }
 
-function validTz(tz: unknown): tz is string {
-  if (typeof tz !== 'string' || tz.length > 64) return false;
-  try {
-    new Intl.DateTimeFormat('en-US', { timeZone: tz });
-    return true;
-  } catch {
-    return false;
-  }
-}
-
 const cleanName = (v: unknown) => (typeof v === 'string' ? v.replace(/[\u0000-\u001f]/g, '').trim().slice(0, 80) : '');
 
 // ---------- owner session ----------
@@ -165,13 +156,13 @@ async function admit(c: C, ids: string[], now: number) {
 }
 
 app.post('/api/board', rateLimit('RL_GUEST'), async (c) => {
-  const b = await body<{ ids: unknown; period: unknown; tz: unknown; weekStart: unknown }>(c);
+  const b = await body<{ ids: unknown; period: unknown; weekStart: unknown }>(c);
   const ids = cleanIds(b.ids);
   const period = PERIODS.includes(b.period as Period) ? (b.period as Period) : null;
   const weekStart = [0, 1, 6].includes(b.weekStart as number) ? (b.weekStart as number) : 1;
-  if (!ids || !period || !validTz(b.tz)) return c.json({ error: 'bad_request' }, 400);
+  if (!ids || !period) return c.json({ error: 'bad_request' }, 400);
   const now = Date.now();
-  const key = `${await sha256([...ids].sort().join(','))}|${period}|${b.tz}|${weekStart}`;
+  const key = `${await sha256([...ids].sort().join(','))}|${period}|${weekStart}`;
   const hit = peekBoard(key);
   if (hit) return c.json(hit); // served from memory: no database work at all
   await admit(c, ids, now);
@@ -182,7 +173,7 @@ app.post('/api/board', rateLimit('RL_GUEST'), async (c) => {
   )
     .bind(JSON.stringify(ids), now, 2 * MIN, 10 * MIN)
     .run();
-  return c.json(await getBoard(c.env, { ids, tz: b.tz, weekStart, period }, key));
+  return c.json(await getBoard(c.env, { ids, weekStart, period }, key));
 });
 
 // ---------- the public league (the site owner's favorites): anyone can find themselves on it ----------

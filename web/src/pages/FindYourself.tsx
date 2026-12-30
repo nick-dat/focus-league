@@ -15,7 +15,7 @@ export function NamePicker({ ctx, info, onPick, hint }: { ctx: Ctx; info: League
   const load = () => {
     setFailed(false);
     api
-      .board(info.ids, 'all', ctx.tz, ctx.prefs.weekStart)
+      .board(info.ids, 'all', ctx.prefs.weekStart)
       .then((b) => setRows(b.rows))
       .catch(() => setFailed(true));
   };

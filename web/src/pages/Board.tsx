@@ -9,7 +9,7 @@ import { PERIOD_TAB, PERIOD_WORD, ordinal, plural, timeAgo } from '../util';
 const PERIODS: Period[] = ['today', 'week', 'month', 'all'];
 
 const TIE_TEXT = {
-  first: 'Same count: the person above got there first.',
+  first: 'Same count: the person above got there earlier, by their own clock.',
   longer: 'Same count, same time: the person above has more in the longer period.',
   coin: 'Completely tied: decided by a daily coin flip.',
 } as const;
@@ -27,14 +27,14 @@ export function useBoard(ctx: Ctx, league: League | undefined, period: Period, r
   const [loading, setLoading] = useState(true);
   const [failed, setFailed] = useState(false);
   const ids = league?.ids.join(',') ?? '';
-  const key = `${league?.key}|${ids}|${period}|${ctx.tz}|${ctx.prefs.weekStart}`;
+  const key = `${league?.key}|${ids}|${period}|${ctx.prefs.weekStart}`;
   useEffect(() => {
     if (!league || !league.ids.length) return setLoading(false);
     let alive = true;
     setLoading(true);
     setFailed(false);
     api
-      .board(league.ids, period, ctx.tz, ctx.prefs.weekStart)
+      .board(league.ids, period, ctx.prefs.weekStart)
       .then((b) => {
         if (!alive) return;
         setGot({ key, leagueKey: league.key, board: b });
@@ -341,6 +341,7 @@ export function BoardPage({ ctx }: { ctx: Ctx }) {
         <div class="board-foot">
           <span>
             {board?.checkedAt ? `Updated ${timeAgo(board.checkedAt)}.` : 'Updating…'} New sessions show up a few minutes after they end.
+            Everyone's day, week and month follow their own time zone.
           </span>
           <button class="linkish" onClick={() => setShowTies(!showTies)} aria-expanded={showTies}>
             How are ties decided?
@@ -348,7 +349,8 @@ export function BoardPage({ ctx }: { ctx: Ctx }) {
         </div>
         {showTies && (
           <div class="note">
-            Nobody shares a place. With the same number of sessions, the person who <b>got there first</b> ranks higher. If that's equal,
+            Nobody shares a place. With the same number of sessions, the person who <b>got there first</b> ranks
+            higher, counted from their own midnight so no time zone has a head start. If that's equal,
             whoever has <b>more in the longer period</b> (today → week → month → all time) goes first. If even that is equal, a{' '}
             <b>coin flip</b> decides, and it changes every day. People with no sessions in the period aren't ranked. Rows marked{' '}
             <span class="tie">=</span> were tied.

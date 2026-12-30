@@ -108,3 +108,35 @@ export function daysBetween(a: string, b: string): number {
 }
 
 export const DAY = 86400000;
+
+export function validTz(tz: unknown): tz is string {
+  if (typeof tz !== 'string' || !tz || tz.length > 64) return false;
+  try {
+    fmt(tz);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export type Span = 'day' | 'week' | 'month';
+
+/** Name of the local period containing ms: "YYYY-MM-DD" (day, or first day of the week) or "YYYY-MM". */
+export function spanKey(span: Span, ms: number, tz: string, weekStart: number): string {
+  const k = dayKey(ms, tz);
+  if (span === 'month') return k.slice(0, 7);
+  return span === 'day' ? k : addDays(k, -((keyWeekday(k) - weekStart + 7) % 7));
+}
+
+/** The period n steps after (or before) a key. */
+export function shiftSpan(span: Span, key: string, n: number): string {
+  if (span !== 'month') return addDays(key, span === 'day' ? n : 7 * n);
+  const [y, m] = key.split('-').map(Number);
+  return new Date(Date.UTC(y, m - 1 + n, 1)).toISOString().slice(0, 7);
+}
+
+/** The instant a period begins in tz. */
+export function spanStart(key: string, tz: string): number {
+  const [y, m, d = 1] = key.split('-').map(Number);
+  return localMidnight(y, m, d, tz);
+}

@@ -34,8 +34,8 @@ const send = <T>(method: string, path: string, body?: unknown) => call<T>(path, 
 
 export const api = {
   // Sorted, so the order of the list doesn't reveal which id is yours.
-  board: (ids: string[], period: Period, tz: string, weekStart: number) =>
-    send<BoardResponse>('POST', '/api/board', { ids: [...ids].sort(), period, tz, weekStart }),
+  board: (ids: string[], period: Period, weekStart: number) =>
+    send<BoardResponse>('POST', '/api/board', { ids: [...ids].sort(), period, weekStart }),
   league: (code: string) => (code === 'public' ? call<LeagueInfo>('/api/public') : send<LeagueInfo>('POST', '/api/league', { code })),
   history: (league: string, id: string) =>
     send<{ results: HistoryRow[]; milestones: { n: number; ts: number }[] }>('POST', '/api/history', { league, id }),

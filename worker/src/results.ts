@@ -1,17 +1,16 @@
 // Records the final standings of shared leagues (the public league and invite-link leagues) after each day,
 // week and month ends, so people can look back at titles and podiums. Uses public counts only.
-import { startOfDay, startOfMonth, startOfWeek, dayKey } from '../../shared/time';
+// Everyone's period runs from their own midnight to their own midnight, so it is recorded once it has ended for everyone.
+import { Span, shiftSpan, spanKey, spanStart } from '../../shared/time';
 import { Env, MIN, getMeta, setMeta } from './env';
 import { rankEntries } from './leaderboard';
 
-type P = 'day' | 'week' | 'month';
-const PERIODS: P[] = ['day', 'week', 'month'];
-
-const startOf = (p: P, t: number, tz: string, ws: number) =>
-  p === 'day' ? startOfDay(t, tz) : p === 'week' ? startOfWeek(t, tz, ws) : startOfMonth(t, tz);
+const PERIODS: Span[] = ['day', 'week', 'month'];
 
 interface Row {
   id: string;
+  start: number;
+  end: number;
   first_snap: number | null;
   first_total: number | null;
   base: number | null;
@@ -19,46 +18,53 @@ interface Row {
   reached: number | null;
 }
 
-// ?1 ids, ?2 effective start, ?3 end (exclusive)
+// ?1 ids, ?2 [[tz, effective start, end (exclusive)], …]
 const SQL = `
-  SELECT p.id, p.first_snap,
+  WITH z AS (SELECT json_extract(value, '$[0]') AS tz, json_extract(value, '$[1]') AS a, json_extract(value, '$[2]') AS b FROM json_each(?2))
+  SELECT p.id, z.a AS start, z.b AS end, p.first_snap,
     (SELECT s.total FROM snapshots s WHERE s.person_id = p.id AND s.ts >= p.first_snap ORDER BY s.ts ASC LIMIT 1) AS first_total,
-    (SELECT s.total FROM snapshots s WHERE s.person_id = p.id AND s.ts <= ?2 ORDER BY s.ts DESC LIMIT 1) AS base,
-    (SELECT s.total FROM snapshots s WHERE s.person_id = p.id AND s.ts < ?3 ORDER BY s.ts DESC LIMIT 1) AS end_total,
-    (SELECT s.ts FROM snapshots s WHERE s.person_id = p.id AND s.ts < ?3 ORDER BY s.ts DESC LIMIT 1) AS reached
-  FROM people p WHERE p.id IN (SELECT value FROM json_each(?1)) AND p.status = 'ok' AND p.id NOT IN (SELECT person_id FROM hidden)`;
+    (SELECT s.total FROM snapshots s WHERE s.person_id = p.id AND s.ts <= z.a ORDER BY s.ts DESC LIMIT 1) AS base,
+    (SELECT s.total FROM snapshots s WHERE s.person_id = p.id AND s.ts < z.b ORDER BY s.ts DESC LIMIT 1) AS end_total,
+    (SELECT s.ts FROM snapshots s WHERE s.person_id = p.id AND s.ts < z.b ORDER BY s.ts DESC LIMIT 1) AS reached
+  FROM people p JOIN z ON z.tz = COALESCE(p.tz, 'UTC') WHERE p.id IN (SELECT value FROM json_each(?1)) AND p.status = 'ok' AND p.id NOT IN (SELECT person_id FROM hidden)`;
 
 export async function recordResults(env: Env, now: number, maxJobs = 6): Promise<void> {
   const leagues = (
     await env.DB.prepare(
-      `SELECT code_hash, ids, tz, week_start FROM invites WHERE is_public = 1 OR last_used > ? ORDER BY is_public DESC, last_used DESC LIMIT 30`,
+      `SELECT code_hash, ids, week_start FROM invites WHERE is_public = 1 OR last_used > ? ORDER BY is_public DESC, last_used DESC LIMIT 30`,
     )
       .bind(now - 14 * 1440 * MIN)
-      .all<{ code_hash: string; ids: string; tz: string; week_start: number }>()
+      .all<{ code_hash: string; ids: string; week_start: number }>()
   ).results;
   let jobs = 0;
   for (const L of leagues) {
+    const zones = (
+      await env.DB.prepare(`SELECT DISTINCT COALESCE(tz, 'UTC') AS tz FROM people WHERE status = 'ok' AND id IN (SELECT value FROM json_each(?1))`)
+        .bind(L.ids)
+        .all<{ tz: string }>()
+    ).results.map((r) => r.tz);
+    if (!zones.length) continue;
     for (const p of PERIODS) {
       if (jobs >= maxJobs) return;
-      const end = startOf(p, now, L.tz, L.week_start); // the current period's start = the finished one's end
-      const start = startOf(p, end - 1, L.tz, L.week_start);
-      const pkey = p === 'month' ? dayKey(start, L.tz).slice(0, 7) : dayKey(start, L.tz);
+      // The last period that is over in every member's zone: the one before the earliest "current" one.
+      const pkey = shiftSpan(p, zones.map((z) => spanKey(p, now, z, L.week_start)).sort()[0], -1);
       const mk = `res|${L.code_hash.slice(0, 16)}|${p}`;
-      if ((await getMeta(env, mk)) === pkey) continue;
+      if (((await getMeta(env, mk)) ?? '') >= pkey) continue; // never redo one: a new member further west can move pkey back
       jobs++;
       const t = await env.DB.prepare(`SELECT MIN(first_snap) AS t FROM people WHERE id IN (SELECT value FROM json_each(?))`)
         .bind(L.ids)
         .first<{ t: number | null }>();
       const tracked = t?.t ?? now;
-      if (tracked >= end) {
+      const next = shiftSpan(p, pkey, 1);
+      const spans = zones.map((z) => [z, Math.max(spanStart(pkey, z), tracked - 1), spanStart(next, z)] as const);
+      if (spans.every(([, , end]) => tracked >= end)) {
         await setMeta(env, mk, pkey).run(); // tracking began after this period ended: nothing to record
         continue;
       }
-      const eff = Math.max(start, tracked - 1);
-      const rows = (await env.DB.prepare(SQL).bind(L.ids, eff, end).all<Row>()).results;
+      const rows = (await env.DB.prepare(SQL).bind(L.ids, JSON.stringify(spans)).all<Row>()).results;
       const entries = rows
-        .filter((r) => r.end_total != null && r.first_snap != null && r.first_snap < end)
-        .map((r) => ({ id: r.id, v: Math.max(0, r.end_total! - (r.base ?? r.first_total ?? r.end_total!)), reached: r.reached, longer: 0 }));
+        .filter((r) => r.end_total != null && r.first_snap != null && r.first_snap < r.end)
+        .map((r) => ({ id: r.id, v: Math.max(0, r.end_total! - (r.base ?? r.first_total ?? r.end_total!)), reached: r.reached == null ? null : r.reached - r.start, longer: 0 }));
       const ranks = rankEntries(entries, `${p}|${pkey}`);
       const out = entries.filter((e) => ranks.has(e.id)).map((e) => [e.id, ranks.get(e.id)!.rank, e.v]);
       await env.DB.batch([

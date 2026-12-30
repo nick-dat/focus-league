@@ -11,7 +11,7 @@ Live: https://focus-league.focus-league.workers.dev
   (`web/src/fm.ts`). The CSP `connect-src` allows only `'self'` and `https://api.focusmate.com`.
 - **Your sessions and task titles stay on your device.** The browser fetches them from Focusmate and computes
   every statistic locally (`web/src/data.ts`, `web/src/stats.ts`).
-- **The server keeps only public data:** names and lifetime counts (`GET /v1/users/:id`), plus snapshots of those
+- **The server keeps only public data:** names, time zones and lifetime counts (`GET /v1/users/:id`), plus snapshots of those
   counts. It does not record who asked for a board.
   - Invite links are opt-in. They store the league's id list and a first name.
   - Usage is counted anonymously, with a salt that changes every day.
@@ -22,6 +22,8 @@ Live: https://focus-league.focus-league.workers.dev
 - **Cloudflare Worker** (`worker/src`) + **D1** + a cron that runs **every minute**, all on the free plan.
 - **Leaderboard:**
   - Everyone is counted the same way: the difference between snapshots of their public lifetime count.
+  - Days, weeks and months start at each person's own midnight, using the time zone Focusmate gives for them. Final
+    standings are recorded once the period has ended in every member's time zone.
   - Counts rise when a session ends, and sessions end on 5-minute marks. So everyone on the main table, and
     people on recently viewed boards, are re-checked right after each 5-minute mark, at up to 45 lookups a minute.
     People on other boards nobody is viewing are checked about once an hour.
