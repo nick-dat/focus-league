@@ -1,5 +1,7 @@
 export interface Env {
   DB: D1Database;
+  /** The prepared copy of the table (see table.ts). */
+  TABLE: KVNamespace;
   ASSETS: Fetcher;
   /** The site owner's own Focusmate key (encrypted Worker secret). Used only by the cron: public profile
    * lookups (GET /users/:id) and watching the owner's own sessions. Never stored in D1, never logged,

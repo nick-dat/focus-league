@@ -5,35 +5,7 @@
 import type { BoardResponse, BoardRow, Period, TieReason } from '../../shared/types';
 import { DAY, dayKey, spanKey, spanStart } from '../../shared/time';
 import type { Env } from './env';
-import { getMeta } from './env';
-
-interface Raw {
-  id: string;
-  name: string;
-  tz: string;
-  total: number | null;
-  status: string;
-  changed_at: number;
-  first_ts: number | null;
-  first_total: number | null;
-  b_today: number | null;
-  b_week: number | null;
-  b_month: number | null;
-  prev_total: number | null;
-}
-
-const base = (col: string, at: string) =>
-  `(SELECT s.total FROM snapshots s WHERE s.person_id = p.id AND s.ts <= ${at} ORDER BY s.ts DESC LIMIT 1) AS ${col}`;
-
-// ?1 ids json, ?2 [[tz, effective start of today, week, month], …], ?3 now-24h
-const SQL = `
-  WITH z AS (SELECT json_extract(value, '$[0]') AS tz, json_extract(value, '$[1]') AS d, json_extract(value, '$[2]') AS w,
-                    json_extract(value, '$[3]') AS m FROM json_each(?2))
-  SELECT p.id, p.name, z.tz, p.total, p.status, p.changed_at,
-    p.first_snap AS first_ts,
-    (SELECT s.total FROM snapshots s WHERE s.person_id = p.id AND s.ts >= p.first_snap ORDER BY s.ts ASC LIMIT 1) AS first_total,
-    ${base('b_today', 'z.d')}, ${base('b_week', 'z.w')}, ${base('b_month', 'z.m')}, ${base('prev_total', '?3')}
-  FROM people p JOIN z ON z.tz = COALESCE(p.tz, 'UTC') WHERE p.id IN (SELECT value FROM json_each(?1)) AND p.id NOT IN (SELECT person_id FROM hidden)`;
+import { Person, Table, currentTable, findPeople } from './table';
 
 /** Small stable string hash (FNV-1a) used as the daily "coin flip". */
 function coin(s: string): number {
@@ -77,23 +49,20 @@ export interface BoardQuery {
   period: Period;
 }
 
-// Per-isolate cache: counts change at most once per sweep, and many viewers share a league.
-const cache = new Map<string, { at: number; value: BoardResponse }>();
-const TTL = 50 * 1000;
+// Per-isolate cache: many viewers share a league, and nothing changes until the cron makes a new copy.
+const cache = new Map<string, { until: number; t: Table; value: BoardResponse }>();
 
-/** A fresh cached board, or null. Lets the API answer repeat requests without touching the database. */
-export function peekBoard(cacheKey: string): BoardResponse | null {
-  const hit = cache.get(cacheKey);
-  return hit && Date.now() - hit.at < TTL ? hit.value : null;
-}
-
+/** Ranks a list of people. Reads the prepared copy only; the database is asked just for people who aren't in it. */
 export async function getBoard(env: Env, q: BoardQuery, cacheKey: string): Promise<BoardResponse> {
+  const t = await currentTable(env);
+  const now = Date.now();
   const hit = cache.get(cacheKey);
-  if (hit && Date.now() - hit.at < TTL) return hit.value;
-  const value = await computeBoard(env, q);
+  if (hit && hit.t === t && now < hit.until) return hit.value;
+  const { people, pending } = await findPeople(env, t, q.ids);
+  const value = { ...rankBoard(people, q, now), checkedAt: t.sweep, pending };
   cache.delete(cacheKey);
   if (cache.size >= 300) cache.delete(cache.keys().next().value!);
-  cache.set(cacheKey, { at: Date.now(), value });
+  cache.set(cacheKey, { until: (Math.floor(now / 60000) + 1) * 60000, t, value }); // never across a midnight
   return value;
 }
 
@@ -111,32 +80,45 @@ function startsIn(tz: string, weekStart: number, now: number): Starts {
   return starts;
 }
 
-async function computeBoard(env: Env, q: BoardQuery): Promise<BoardResponse> {
-  const now = Date.now();
-  const ids = JSON.stringify(q.ids);
+/** The last count at or before a moment, or null. */
+function countAt(s: number[], at: number): number | null {
+  for (let i = s.length - 2; i >= 0; i -= 2) if (s[i] <= at) return s[i + 1];
+  return null;
+}
+
+export function rankBoard(people: Map<string, Person>, q: BoardQuery, now: number): Omit<BoardResponse, 'checkedAt' | 'pending'> {
   // Counting can only start once tracking started. Until a whole period has been tracked, everyone is counted
   // from the moment tracking began, so the race is fair.
-  const t = await env.DB.prepare(`SELECT MIN(first_snap) AS t FROM people WHERE id IN (SELECT value FROM json_each(?))`)
-    .bind(ids)
-    .first<{ t: number | null }>();
-  const tracked = t?.t ?? now;
-  const zones = (
-    await env.DB.prepare(`SELECT DISTINCT COALESCE(tz, 'UTC') AS tz FROM people WHERE id IN (SELECT value FROM json_each(?))`).bind(ids).all<{ tz: string }>()
-  ).results.map((r) => r.tz);
+  let tracked = now;
+  for (const p of people.values()) if (p.f != null && p.f < tracked) tracked = p.f;
+  const zones = [...new Set([...people.values()].map((p) => p.z ?? 'UTC'))];
   const eff = (tz: string, p: Period) => (p === 'all' ? 0 : Math.max(startsIn(tz, q.weekStart, now)[p], tracked - 1));
-  const spans = JSON.stringify(zones.map((z) => [z, eff(z, 'today'), eff(z, 'week'), eff(z, 'month')]));
-
-  const raws = (await env.DB.prepare(SQL).bind(ids, spans, now - DAY).all<Raw>()).results;
-  const known = raws.filter((r) => r.status === 'ok' && r.total != null);
+  const known = [...people].map(([id, p]) => {
+    const tz = p.z ?? 'UTC';
+    return {
+      id,
+      name: p.n,
+      tz,
+      total: p.c,
+      changed_at: p.g,
+      first_ts: p.f,
+      first_total: p.s.length ? p.s[1] : null,
+      b_today: countAt(p.s, eff(tz, 'today')),
+      b_week: countAt(p.s, eff(tz, 'week')),
+      b_month: countAt(p.s, eff(tz, 'month')),
+      prev_total: countAt(p.s, now - DAY),
+    };
+  });
+  type Raw = (typeof known)[number];
 
   // Base for a period = last count at/before its (effective) start; someone tracked later starts from their first count.
   const since = (r: Raw, b: number | null) => {
     const from = b ?? r.first_total;
-    return r.total == null || from == null ? null : Math.max(0, r.total - from);
+    return from == null ? null : Math.max(0, r.total - from);
   };
   const per = known.map((r) => ({
     r,
-    v: { today: since(r, r.b_today), week: since(r, r.b_week), month: since(r, r.b_month), all: r.total ?? 0 } as Record<Period, number | null>,
+    v: { today: since(r, r.b_today), week: since(r, r.b_week), month: since(r, r.b_month), all: r.total } as Record<Period, number | null>,
   }));
   const val = (x: (typeof per)[number], p: Period) => x.v[p] ?? 0;
   const longerOf: Record<Period, Period | null> = { today: 'week', week: 'month', month: 'all', all: null };
@@ -182,20 +164,10 @@ async function computeBoard(env: Env, q: BoardQuery): Promise<BoardResponse> {
   });
   rows.sort((a, b) => (a.rank ?? 1e9) - (b.rank ?? 1e9) || b.value - a.value || a.name.localeCompare(b.name));
 
-  // Still being added: ids not looked up yet (removed people and unknown ids don't count).
-  const waiting = await env.DB.prepare(
-    `SELECT COUNT(*) AS n FROM json_each(?1) j LEFT JOIN people p ON p.id = j.value
-     WHERE (p.id IS NULL OR p.status = 'new') AND j.value NOT IN (SELECT person_id FROM hidden)`,
-  )
-    .bind(ids)
-    .first<{ n: number }>();
-  const sweep = await getMeta(env, 'last_sweep');
   return {
     period: q.period,
     periodStart: pStart,
     trackingSince: q.period !== 'all' && zones.some((z) => tracked - 1 > startsIn(z, q.weekStart, now)[q.period]) ? tracked : null,
     rows,
-    checkedAt: sweep ? Number(sweep) : null,
-    pending: waiting?.n ?? 0,
   };
 }

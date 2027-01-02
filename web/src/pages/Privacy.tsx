@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'preact/hooks';
 import { SOURCE_URL } from '../config';
 
-const PRIVACY_UPDATED = '30 December 2026';
+const PRIVACY_UPDATED = '2 January 2027';
 const TERMS_UPDATED = '13 December 2026';
 
 function Contact({ children = 'Contact page' }: { children?: string }) {
@@ -126,7 +126,7 @@ export function PrivacyPage() {
         <li>
           <b>IP address:</b> used to protect the site against abuse and to apply rate limits, and processed by Cloudflare as part of delivering
           the site. We do not write the IP address itself to our database or to logs; per-request logging is turned off. For rate limits and
-          daily visitor counts we store only a one-way hash of your IP address and your browser's user-agent string, made with a random value
+          daily visitor counts we store only a one-way hash of your IP address, in most cases combined with your browser's user-agent string, made with a random value
           that is replaced every day. These hashes are deleted within a day.
         </li>
         <li>
@@ -146,14 +146,14 @@ export function PrivacyPage() {
       <p>
         The site stores data in your own browser (local storage, session storage and IndexedDB), used only to make the site work: your
         encrypted key, your Focusmate profile and a copy of your sessions and your partners' names, the leagues and invite links you opened or
-        created, your goals and display preferences, and who you picked on a table. None of it is used for tracking or sent to us, except as
+        created, the last tables you looked at, your goals and display preferences, and who you picked on a table. None of it is used for tracking or sent to us, except as
         described in section 3. Settings → <b>Forget this device</b> deletes all of it, as does clearing your browser's site data.
       </p>
 
       <h2>5. Who receives data</h2>
       <ul>
         <li>
-          <b>Cloudflare, Inc.</b> hosts the website and its database and acts as our processor. Cloudflare processes data in the United States
+          <b>Cloudflare, Inc.</b> hosts the website, its database and a ready-made copy of the tables, and acts as our processor. Cloudflare processes data in the United States
           and other countries under its Data Processing Addendum (cloudflare.com/dpa), which includes the European Commission's Standard
           Contractual Clauses.
         </li>

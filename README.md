@@ -20,6 +20,14 @@ Live: https://focus-league.focus-league.workers.dev
 
 ## How it works
 - **Cloudflare Worker** (`worker/src`) + **D1** + a cron that runs **every minute**, all on the free plan.
+- **The table never depends on the database** (`worker/src/table.ts`):
+  - The cron keeps one ready-made copy of the public counts in Workers KV. Opening a table reads only that copy, so the
+    number of visitors doesn't use up D1's daily allowance (5 million rows on the free plan).
+  - If D1 is down or over its allowance, the cron works from the copy: it keeps checking Focusmate, updates the copy, and
+    writes what it saw to D1, with the real times, once D1 is back.
+  - If the server itself can't be reached, the page shows the last table it saw and keeps trying.
+  - `/api/health` answers 200 while the table is at most 15 minutes old, otherwise 503.
+  - Never join people to a list of time zones in SQL: that compares everyone with every zone (it took the site down once).
 - **Leaderboard:**
   - Everyone is counted the same way: the difference between snapshots of their public lifetime count.
   - Days, weeks and months start at each person's own midnight, using the time zone Focusmate gives for them. Final

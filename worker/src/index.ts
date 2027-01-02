@@ -7,10 +7,11 @@ import { deleteCookie, getCookie, setCookie } from 'hono/cookie';
 import type { HistoryRow, LeagueInfo, OwnerStats, Period, WatchRow } from '../../shared/types';
 import { randomToken, sha256 } from './crypto';
 import { Env, MIN, getMeta } from './env';
-import { getBoard, peekBoard } from './leaderboard';
+import { getBoard } from './leaderboard';
 import { ownerId, syncOwnerFavorites, watchOwner } from './owner';
-import { maintain, refreshPeople, refreshPerson } from './people';
+import { keepSeen, maintain, newRun, refreshOffline, refreshPeople, refreshPerson } from './people';
 import { recordResults } from './results';
+import { Table, buildTable, catchUp, currentTable, forgetPeople, loadMain, readTable, rebuildNow, saveUnsaved, writeTable } from './table';
 import { validTz } from '../../shared/time';
 
 type C = Context<{ Bindings: Env }>;
@@ -129,21 +130,32 @@ const ownerOnly = async (c: C, next: Next) => {
 
 // ---------- board ----------
 
+let tracked = { until: 0, fresh: 0, ok: 0 }; // how many people are tracked, counted at most once a minute
+
 /** Admit unknown ids into tracking, within per-client and global limits. */
 async function admit(c: C, ids: string[], now: number) {
-  const json = JSON.stringify(ids);
-  const unknown = (
-    await c.env.DB.prepare(`SELECT value AS id FROM json_each(?) WHERE value NOT IN (SELECT id FROM people) AND value NOT IN (SELECT person_id FROM hidden)`).bind(json).all<{ id: string }>()
-  ).results.map((r) => r.id);
-  if (!unknown.length) return;
-  const k = `${Math.floor(now / (60 * MIN))}|${await clientHash(c, 'admit')}`;
+  // Per address only (not per browser), and checked before anything that costs more.
+  const k = `${Math.floor(now / (60 * MIN))}|${(await sha256(`admit|${await dailySalt(c.env)}|${ip(c)}`)).slice(0, 32)}`;
   const used = (await c.env.DB.prepare('SELECT n FROM admit_log WHERE k = ?').bind(k).first<{ n: number }>())?.n ?? 0;
   if (used >= 400) return;
-  const counts = await c.env.DB.prepare(
-    `SELECT SUM(status = 'new') AS new_n, SUM(status = 'ok') AS ok_n FROM people WHERE status IN ('new','ok')`,
-  ).first<{ new_n: number | null; ok_n: number | null }>();
-  const allow = Math.min(unknown.length, 400 - used, 3000 - (counts?.new_n ?? 0), 20000 - (counts?.new_n ?? 0) - (counts?.ok_n ?? 0));
+  const unknown = (
+    await c.env.DB.prepare(
+      `SELECT j.value AS id FROM json_each(?) j LEFT JOIN people p ON p.id = j.value WHERE p.id IS NULL AND j.value NOT IN (SELECT person_id FROM hidden)`,
+    )
+      .bind(JSON.stringify(ids))
+      .all<{ id: string }>()
+  ).results.map((r) => r.id);
+  if (!unknown.length) return;
+  if (now > tracked.until) {
+    const n = await c.env.DB.prepare(`SELECT SUM(status = 'new') AS new_n, SUM(status = 'ok') AS ok_n FROM people WHERE status IN ('new','ok')`).first<{
+      new_n: number | null;
+      ok_n: number | null;
+    }>();
+    tracked = { until: now + MIN, fresh: n?.new_n ?? 0, ok: n?.ok_n ?? 0 };
+  }
+  const allow = Math.min(unknown.length, 400 - used, 3000 - tracked.fresh, 20000 - tracked.fresh - tracked.ok);
   if (allow <= 0) return;
+  tracked.fresh += allow;
   const take = JSON.stringify(unknown.slice(0, allow));
   await c.env.DB.batch([
     // Times get random jitter, so rows added by one request can't be grouped back into someone's list.
@@ -162,19 +174,32 @@ app.post('/api/board', rateLimit('RL_GUEST'), async (c) => {
   const weekStart = [0, 1, 6].includes(b.weekStart as number) ? (b.weekStart as number) : 1;
   if (!ids || !period) return c.json({ error: 'bad_request' }, 400);
   const now = Date.now();
+  // Bookkeeping needs the database; showing the table doesn't, so it never waits for it or fails with it.
+  c.executionCtx.waitUntil(track(c, ids, now).catch((e) => console.error('track', e instanceof Error ? e.name : 'error')));
   const key = `${await sha256([...ids].sort().join(','))}|${period}|${weekStart}`;
-  const hit = peekBoard(key);
-  if (hit) return c.json(hit); // served from memory: no database work at all
-  await admit(c, ids, now);
+  return c.json(await getBoard(c.env, { ids, weekStart, period }, key));
+});
+
+const seen = new Map<string, number>(); // id -> when this server last noted it as viewed
+
+/** Start counting people we don't know yet, and keep viewed people fresh. People on the main table always are. */
+async function track(c: C, ids: string[], now: number) {
+  const t = await currentTable(c.env);
+  const main = new Set(t.main?.ids);
+  const due = ids.filter((id) => !(main.has(id) && t.people[id]) && now - (seen.get(id) ?? 0) > 10 * MIN);
+  if (!due.length) return;
+  if (seen.size > 20000) seen.clear();
+  for (const id of due) seen.set(id, now); // first, so a struggling database isn't asked again by every view
+  const unknown = due.filter((id) => !t.people[id]);
+  if (unknown.length) await admit(c, unknown, now);
   // Keep these people "hot" (refreshed right after each 5-minute mark). Written at most every 10 minutes,
   // with random jitter so the rows of one request can't be grouped back together.
   await c.env.DB.prepare(
     `UPDATE people SET last_requested = ?2 - abs(random()) % ?3 WHERE id IN (SELECT value FROM json_each(?1)) AND last_requested < ?2 - ?4 AND status != 'missing'`,
   )
-    .bind(JSON.stringify(ids), now, 2 * MIN, 10 * MIN)
+    .bind(JSON.stringify(due), now, 2 * MIN, 10 * MIN)
     .run();
-  return c.json(await getBoard(c.env, { ids, weekStart, period }, key));
-});
+}
 
 // ---------- the public league (the site owner's favorites): anyone can find themselves on it ----------
 
@@ -186,20 +211,19 @@ async function visibleIds(c: C, idsJson: string): Promise<string[]> {
 }
 
 app.get('/api/public', rateLimit('RL_GUEST'), async (c) => {
-  const row = await c.env.DB.prepare('SELECT owner_id, owner_name, ids FROM invites WHERE is_public = 1 LIMIT 1').first<{
-    owner_id: string;
-    owner_name: string;
-    ids: string;
-  }>();
-  if (!row) return c.json({ error: 'not_found' }, 404);
-  const info: LeagueInfo = { ownerId: row.owner_id, ownerName: row.owner_name, ids: await visibleIds(c, row.ids) };
-  return c.json(info);
+  const info = (await currentTable(c.env)).main;
+  return info ? c.json(info) : c.json({ error: 'not_found' }, 404);
 });
+
+const histories = new Map<string, { until: number; value: unknown }>(); // new entries appear at most once a day
 
 /** One person's recorded titles/podiums in a shared league, plus their milestone dates. Public data only. */
 app.post('/api/history', rateLimit('RL_GUEST'), async (c) => {
   const b = await body<{ league: unknown; id: unknown }>(c);
   if (typeof b.id !== 'string' || !ID_RE.test(b.id) || typeof b.league !== 'string' || b.league.length > 64) return c.json({ error: 'bad_request' }, 400);
+  const hk = `${b.league}|${b.id}`;
+  const known = histories.get(hk);
+  if (known && Date.now() < known.until) return c.json(known.value);
   const league =
     b.league === 'public'
       ? (await c.env.DB.prepare('SELECT code_hash FROM invites WHERE is_public = 1 LIMIT 1').first<{ code_hash: string }>())?.code_hash
@@ -212,6 +236,8 @@ app.post('/api/history', rateLimit('RL_GUEST'), async (c) => {
       ).results
     : [];
   const milestones = (await c.env.DB.prepare('SELECT n, ts FROM milestones WHERE person_id = ? ORDER BY n').bind(b.id).all<{ n: number; ts: number }>()).results;
+  if (histories.size >= 500) histories.clear();
+  histories.set(hk, { until: Date.now() + 20 * MIN, value: { results, milestones } });
   return c.json({ results, milestones });
 });
 
@@ -263,6 +289,7 @@ app.post('/api/invite', rateLimit('RL_AUTH'), async (c) => {
   );
   stmts.push(c.env.DB.prepare('INSERT INTO admit_log (k, n) VALUES (?, 1) ON CONFLICT(k) DO UPDATE SET n = n + 1').bind(k));
   await c.env.DB.batch(stmts);
+  if (owner) await rebuildNow(c.env);
   return c.json({ code, manage });
 });
 
@@ -291,6 +318,7 @@ app.delete('/api/invite', rateLimit('RL_AUTH'), async (c) => {
   }
   if (await isOwner(c)) {
     await c.env.DB.prepare(`DELETE FROM invites WHERE manage_hash = '-'`).run();
+    await rebuildNow(c.env);
     return c.json({ ok: true });
   }
   return c.json({ error: 'bad_request' }, 400);
@@ -460,6 +488,9 @@ app.post('/api/owner/hide', ownerOnly, async (c) => {
       // Invite links they created go too (their name was shown on them). The site's own main table is kept.
       c.env.DB.prepare(`DELETE FROM invites WHERE owner_id = ? AND manage_hash != '-'`).bind(b.id),
     ]);
+  forgetPeople();
+  histories.clear();
+  await rebuildNow(c.env);
   return c.json({ ok: true });
 });
 
@@ -470,7 +501,13 @@ app.post('/api/owner/messages/delete', ownerOnly, async (c) => {
   return c.json({ ok: true });
 });
 
-app.get('/api/health', (c) => c.json({ ok: true }));
+/** Is the table being kept fresh? (For checking from outside; costs no database work.) */
+app.get('/api/health', rateLimit('RL_GUEST'), async (c) => {
+  const t = await currentTable(c.env);
+  const minutes = t.sweep ? Math.round((Date.now() - t.sweep) / MIN) : null;
+  const ok = minutes != null && minutes <= 15;
+  return c.json({ ok, minutesSinceUpdate: minutes, people: Object.keys(t.people).length, database: t.db, waitingToBeSaved: t.unsaved.length }, ok ? 200 : 503);
+});
 app.all('/api/*', (c) => c.json({ error: 'not_found' }, 404));
 app.onError((err, c) => {
   // Never log request bodies; only the error type and a short message.
@@ -487,12 +524,72 @@ async function runCron(env: Env, scheduledTime: number) {
   if (!key) return;
   const now = scheduledTime || Date.now();
   const minute = Math.floor(now / MIN);
+  let old: Table | null;
+  try {
+    old = await readTable(env);
+  } catch {
+    // The copy can't be read right now (different from not existing yet): keep the database going and leave the copy alone.
+    console.error('copy unavailable');
+    await onlineMinute(env, key, now, newRun(false)).catch(() => {});
+    return;
+  }
+  let t: Table | null = old;
+  let changed = !old;
+  let online = true;
+  try {
+    // First whatever was seen while the database was unavailable. This also tells us whether it works now.
+    if (t) changed = (await saveUnsaved(env, t)) || changed;
+    else t = await buildTable(env, now);
+    if (t.unsaved.length) online = false; // more than fits in one go: finish next minute
+  } catch (e) {
+    console.error('database unavailable', e instanceof Error ? e.message.slice(0, 120) : 'error');
+    online = false;
+  }
+  if (online && t && now - t.at > 6 * MIN) changed = true; // earlier runs couldn't update the copy: catch up now
+  if (!t) return; // no copy and no database: nothing to work with
+  const run = newRun(!online);
+  if (online) {
+    // Each job on its own, so one failing never stops the others.
+    const job = (name: string, f: () => Promise<unknown>) =>
+      f().catch((e) => {
+        console.error(name, e instanceof Error ? e.message.slice(0, 120) : 'error');
+        online = false; // a daily limit lets some requests through and refuses others: one refusal is enough to know
+      });
+    await job('minute', () => onlineMinute(env, key, now, run));
+    if (minute % 60 === 7)
+      await job('maintain', async () => {
+        for (const id of await maintain(env, now)) delete t!.people[id];
+        changed = true;
+      });
+    if (minute % 60 === 11)
+      await job('main', async () => {
+        t!.main = await loadMain(env);
+        changed = true;
+      });
+    if (minute % 15 === 3) await job('results', () => recordResults(env, now));
+    if (minute % 360 === 7) await job('rebuild', async () => void (t = await buildTable(env, now, t)));
+    else if (run.saved || run.gone || run.swept || changed) await job('catch up', () => catchUp(env, t!, now));
+  }
+  // Without the database, the copy itself says who to check (unless this run already did its share of lookups).
+  if (!online && !run.lookups) {
+    run.offline = true;
+    await refreshOffline(env, key, t, now, run);
+  }
+  keepSeen(t, run);
+  if (run.swept) t.sweep = now;
+  if (t.db !== online) changed = true;
+  t.db = online;
+  if (run.swept || run.saved || run.gone || run.unsaved.length || changed) await writeTable(env, t, now, run.swept || !old).catch((e) => console.error('copy not saved', e instanceof Error ? e.message.slice(0, 120) : 'error'));
+}
+
+async function onlineMinute(env: Env, key: string, now: number, run: ReturnType<typeof newRun>) {
+  const minute = Math.floor(now / MIN);
   let budget = BUDGET;
   try {
     const owner = await ownerId(env, key);
     if (owner) {
       await watchOwner(env, key, now);
-      await refreshPerson(env, key, owner, now);
+      await refreshPerson(env, key, owner, now, run);
       budget -= 2;
       if (minute % 60 === 11) {
         await syncOwnerFavorites(env, key, now);
@@ -502,9 +599,7 @@ async function runCron(env: Env, scheduledTime: number) {
   } catch (e) {
     console.error('owner watch', e instanceof Error ? e.name : 'error');
   }
-  await refreshPeople(env, key, now, budget);
-  if (minute % 60 === 7) await maintain(env, now);
-  if (minute % 15 === 3) await recordResults(env, now).catch((e) => console.error('results', e instanceof Error ? e.name : 'error'));
+  await refreshPeople(env, key, now, budget, run);
 }
 
 export default {

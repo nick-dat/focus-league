@@ -18,15 +18,16 @@ interface Row {
   reached: number | null;
 }
 
-// ?1 ids, ?2 [[tz, effective start, end (exclusive)], …]
+// ?1 [[id, effective start, end (exclusive)], …]: one lookup per person. (Joining people to a list of zones compared
+// everyone with every zone, which used up the database's daily allowance.)
 const SQL = `
-  WITH z AS (SELECT json_extract(value, '$[0]') AS tz, json_extract(value, '$[1]') AS a, json_extract(value, '$[2]') AS b FROM json_each(?2))
+  WITH z AS (SELECT json_extract(value, '$[0]') AS id, json_extract(value, '$[1]') AS a, json_extract(value, '$[2]') AS b FROM json_each(?1))
   SELECT p.id, z.a AS start, z.b AS end, p.first_snap,
     (SELECT s.total FROM snapshots s WHERE s.person_id = p.id AND s.ts >= p.first_snap ORDER BY s.ts ASC LIMIT 1) AS first_total,
     (SELECT s.total FROM snapshots s WHERE s.person_id = p.id AND s.ts <= z.a ORDER BY s.ts DESC LIMIT 1) AS base,
     (SELECT s.total FROM snapshots s WHERE s.person_id = p.id AND s.ts < z.b ORDER BY s.ts DESC LIMIT 1) AS end_total,
     (SELECT s.ts FROM snapshots s WHERE s.person_id = p.id AND s.ts < z.b ORDER BY s.ts DESC LIMIT 1) AS reached
-  FROM people p JOIN z ON z.tz = COALESCE(p.tz, 'UTC') WHERE p.id IN (SELECT value FROM json_each(?1)) AND p.status = 'ok' AND p.id NOT IN (SELECT person_id FROM hidden)`;
+  FROM z CROSS JOIN people p ON p.id = z.id WHERE p.status = 'ok' AND p.id NOT IN (SELECT person_id FROM hidden)`;
 
 export async function recordResults(env: Env, now: number, maxJobs = 6): Promise<void> {
   const leagues = (
@@ -38,11 +39,12 @@ export async function recordResults(env: Env, now: number, maxJobs = 6): Promise
   ).results;
   let jobs = 0;
   for (const L of leagues) {
-    const zones = (
-      await env.DB.prepare(`SELECT DISTINCT COALESCE(tz, 'UTC') AS tz FROM people WHERE status = 'ok' AND id IN (SELECT value FROM json_each(?1))`)
+    const members = (
+      await env.DB.prepare(`SELECT p.id, COALESCE(p.tz, 'UTC') AS tz FROM json_each(?1) j CROSS JOIN people p ON p.id = j.value WHERE p.status = 'ok'`)
         .bind(L.ids)
-        .all<{ tz: string }>()
-    ).results.map((r) => r.tz);
+        .all<{ id: string; tz: string }>()
+    ).results;
+    const zones = [...new Set(members.map((m) => m.tz))];
     if (!zones.length) continue;
     for (const p of PERIODS) {
       if (jobs >= maxJobs) return;
@@ -61,7 +63,8 @@ export async function recordResults(env: Env, now: number, maxJobs = 6): Promise
         await setMeta(env, mk, pkey).run(); // tracking began after this period ended: nothing to record
         continue;
       }
-      const rows = (await env.DB.prepare(SQL).bind(L.ids, JSON.stringify(spans)).all<Row>()).results;
+      const spanOf = new Map(spans.map(([z, a, b]) => [z, [a, b]]));
+      const rows = (await env.DB.prepare(SQL).bind(JSON.stringify(members.map((m) => [m.id, ...spanOf.get(m.tz)!]))).all<Row>()).results;
       const entries = rows
         .filter((r) => r.end_total != null && r.first_snap != null && r.first_snap < r.end)
         .map((r) => ({ id: r.id, v: Math.max(0, r.end_total! - (r.base ?? r.first_total ?? r.end_total!)), reached: r.reached == null ? null : r.reached - r.start, longer: 0 }));

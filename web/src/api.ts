@@ -21,6 +21,7 @@ export class ApiError extends Error {
 
 async function call<T>(path: string, init?: RequestInit): Promise<T> {
   const res = await fetch(path, {
+    signal: AbortSignal.timeout(20_000), // a stuck connection must end, so the page can try again
     credentials: 'same-origin',
     ...init,
     headers: { 'content-type': 'application/json', ...(init?.headers || {}) },

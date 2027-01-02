@@ -4,8 +4,8 @@
 // hour-old counts, and sessions get credited long after they ended.
 import { Env, MIN, setMeta } from './env';
 import { FocusmateError, getUser } from './focusmate';
-import { crossed } from '../../shared/achievements';
 import { validTz } from '../../shared/time';
+import { Change, Table, applyChange, changeStatements } from './table';
 
 const HOT_WINDOW = 20 * MIN; // viewed in the last 20 min (last_requested is written at most every 10 min)
 const PARALLEL = 6;
@@ -22,61 +22,76 @@ interface PersonRow {
   tz: string | null;
 }
 
+/** What one cron run found out. */
+export interface Run {
+  offline: boolean; // the database is unavailable: don't try it
+  seen: Change[]; // everything Focusmate told us, changed or not
+  saved: number; // changes written to the database
+  gone: number; // people Focusmate no longer knows
+  lookups: number; // people looked up on Focusmate by a sweep
+  unsaved: Change[]; // changes it couldn't take
+  swept: boolean; // everyone on the main table has now been checked
+  failed: number; // lookups Focusmate didn't answer
+}
+
+export const newRun = (offline: boolean): Run => ({ offline, seen: [], saved: 0, gone: 0, lookups: 0, unsaved: [], swept: false, failed: 0 });
+
 /** Look one person up and record a snapshot when their public count changed. Returns false on rate limit. */
-async function refreshOne(env: Env, key: string, p: PersonRow, now: number): Promise<boolean> {
+async function refreshOne(env: Env, key: string, p: PersonRow, now: number, run: Run): Promise<boolean> {
+  let u;
   try {
-    const u = await getUser(key, p.id);
-    const name = (u.name || '').slice(0, 80);
-    const total = Number.isFinite(u.totalSessionCount) ? u.totalSessionCount : null;
-    if (total == null) return true;
-    const tz = validTz(u.timeZone) ? u.timeZone : p.tz;
-    if (p.status === 'ok' && p.total === total && p.name === name && p.tz === tz) return true; // nothing changed: no writes
-    const changed = p.total !== total;
-    const stmts = [
-      env.DB.prepare(
-        `UPDATE people SET name = ?, total = ?, checked_at = ?, status = 'ok', changed_at = CASE WHEN ?4 THEN ?5 ELSE changed_at END,
-                first_snap = CASE WHEN ?4 THEN COALESCE(first_snap, ?5) ELSE first_snap END, tz = ?7
-         WHERE id = ?6`,
-      ).bind(name, total, now, changed ? 1 : 0, now, p.id, tz),
-    ];
-    if (changed) stmts.push(env.DB.prepare('INSERT OR REPLACE INTO snapshots (person_id, ts, total) VALUES (?, ?, ?)').bind(p.id, now, total));
-    // Milestones crossed since the last check (only when we saw the count before, so the date is real).
-    if (changed && p.total != null)
-      for (const m of crossed(p.total, total))
-        stmts.push(env.DB.prepare('INSERT OR IGNORE INTO milestones (person_id, n, ts) VALUES (?, ?, ?)').bind(p.id, m, now));
-    await env.DB.batch(stmts);
-    return true;
+    u = await getUser(key, p.id);
   } catch (e) {
     if (e instanceof FocusmateError) {
       if (e.status === 429) return false;
-      if (e.status === 404 || e.status === 400) {
+      if ((e.status === 404 || e.status === 400) && !run.offline) {
         // Unknown id: remember it as missing (negative cache) so it isn't looked up again for a week.
-        await env.DB.prepare(`UPDATE people SET status = 'missing', checked_at = ? WHERE id = ?`).bind(now, p.id).run();
+        await env.DB.prepare(`UPDATE people SET status = 'missing', checked_at = ? WHERE id = ?`).bind(now, p.id).run().catch(() => {});
+        run.gone++;
         return true;
       }
     }
+    run.failed++;
     return true; // transient error: try again next sweep
   }
+  const name = (u.name || '').slice(0, 80);
+  const total = Number.isFinite(u.totalSessionCount) ? u.totalSessionCount : null;
+  if (total == null) return true;
+  const tz = validTz(u.timeZone) ? u.timeZone : p.tz;
+  const change: Change = [p.id, now, total, name, tz];
+  run.seen.push(change);
+  if (p.status === 'ok' && p.total === total && p.name === name && p.tz === tz) return true; // nothing changed: no writes
+  if (run.offline) run.unsaved.push(change);
+  else
+    try {
+      await env.DB.batch(changeStatements(env, change, p.total));
+      run.saved++;
+    } catch {
+      run.unsaved.push(change); // kept in the prepared copy, and saved later with its real time
+    }
+  return true;
 }
 
-async function refreshMany(env: Env, key: string, list: PersonRow[], now: number): Promise<{ done: number; limited: boolean }> {
+async function refreshMany(env: Env, key: string, list: PersonRow[], now: number, run: Run): Promise<{ done: number; limited: boolean; worked: boolean }> {
+  const before = run.failed;
   let done = 0;
   for (let i = 0; i < list.length; i += PARALLEL) {
-    const res = await Promise.all(list.slice(i, i + PARALLEL).map((p) => refreshOne(env, key, p, now)));
+    const res = await Promise.all(list.slice(i, i + PARALLEL).map((p) => refreshOne(env, key, p, now, run)));
     done += res.length;
-    if (res.includes(false)) return { done, limited: true };
+    run.lookups += res.length;
+    if (res.includes(false)) return { done, limited: true, worked: false };
   }
-  return { done, limited: false };
+  return { done, limited: false, worked: (run.failed - before) * 2 <= list.length }; // "updated" must not be claimed while Focusmate is down
 }
 
 /** Look up one tracked person right now (one Focusmate call). Used for the site owner, every minute. */
-export async function refreshPerson(env: Env, key: string, id: string, now: number): Promise<void> {
+export async function refreshPerson(env: Env, key: string, id: string, now: number, run: Run): Promise<void> {
   const p = await env.DB.prepare(`SELECT id, name, total, status, tz FROM people WHERE id = ? AND status = 'ok'`).bind(id).first<PersonRow>();
-  if (p) await refreshOne(env, key, p, now);
+  if (p) await refreshOne(env, key, p, now, run);
 }
 
 /** One cron tick of people refreshing, using at most `budget` Focusmate calls. */
-export async function refreshPeople(env: Env, key: string, now: number, budget: number): Promise<void> {
+export async function refreshPeople(env: Env, key: string, now: number, budget: number, run: Run): Promise<void> {
   const minute = Math.floor(now / MIN);
   let left = budget;
 
@@ -92,10 +107,13 @@ export async function refreshPeople(env: Env, key: string, now: number, budget: 
     const k = minute % cycle;
     if (k < slices) {
       const slice = hot.slice(k * SLICE, (k + 1) * SLICE);
-      const r = await refreshMany(env, key, slice, now);
+      const r = await refreshMany(env, key, slice, now, run);
       left -= r.done;
       if (r.limited) return;
-      if (k === slices - 1) await setMeta(env, 'last_sweep', String(now)).run();
+      if (k === slices - 1 && r.worked) {
+        run.swept = true;
+        await setMeta(env, 'last_sweep', String(now)).run();
+      }
     }
   }
 
@@ -106,7 +124,7 @@ export async function refreshPeople(env: Env, key: string, now: number, budget: 
         .bind(Math.max(0, left))
         .all<PersonRow>()
     ).results;
-    const r = await refreshMany(env, key, fresh, now);
+    const r = await refreshMany(env, key, fresh, now, run);
     left -= r.done;
     if (r.limited) return;
   }
@@ -120,12 +138,34 @@ export async function refreshPeople(env: Env, key: string, now: number, budget: 
         .bind(now - HOT_WINDOW, minute % 60, left)
         .all<PersonRow>()
     ).results;
-    await refreshMany(env, key, cold, now);
+    await refreshMany(env, key, cold, now, run);
   }
 }
 
-/** Hourly clean-up. */
-export async function maintain(env: Env, now: number): Promise<void> {
+/** The same sweep while the database is unavailable: who to check, and their last counts, come from the prepared copy. */
+export async function refreshOffline(env: Env, key: string, t: Table, now: number, run: Run): Promise<void> {
+  const main = new Set(t.main?.ids);
+  const ids = Object.keys(t.people).sort((a, b) => Number(main.has(b)) - Number(main.has(a)) || (a < b ? -1 : 1));
+  const row = (id: string): PersonRow => ({ id, name: t.people[id].n, total: t.people[id].c, status: 'ok', tz: t.people[id].z });
+  const slices = Math.ceil(ids.length / SLICE);
+  const k = Math.floor(now / MIN) % Math.max(5, slices);
+  const list = ids.slice(k * SLICE, (k + 1) * SLICE).map(row);
+  const me = t.main?.ownerId;
+  if (me && t.people[me] && !list.some((p) => p.id === me)) list.push(row(me)); // the owner: every minute, as usual
+  const r = await refreshMany(env, key, list, now, run);
+  const lastOfMain = Math.max(0, Math.ceil(ids.filter((id) => main.has(id)).length / SLICE) - 1);
+  if (r.worked && k === lastOfMain) run.swept = true;
+}
+
+/** Make the prepared copy show what Focusmate just said, and remember what the database couldn't take. */
+export function keepSeen(t: Table, run: Run) {
+  for (const c of run.unsaved) if (applyChange(t, c)) t.unsaved.push(c);
+  // Usually there already. If not, the database knew but couldn't be read: its exact times follow with the next catch-up.
+  for (const c of run.seen) applyChange(t, c);
+}
+
+/** Hourly clean-up. Returns the people no longer tracked. */
+export async function maintain(env: Env, now: number): Promise<string[]> {
   const DAY = 1440 * MIN;
   const today = new Date(now).toISOString().slice(0, 10);
   const cut = now - 40 * DAY;
@@ -171,4 +211,5 @@ export async function maintain(env: Env, now: number): Promise<void> {
     env.DB.prepare(`DELETE FROM owner_watch WHERE state = 'cancelled' AND start_ms < ?`).bind(now - 7 * DAY),
     env.DB.prepare(`DELETE FROM messages WHERE created_at < ?`).bind(now - 90 * DAY),
   ]);
+  return gone;
 }

@@ -92,6 +92,11 @@ export function Landing({ ctx, notice, onReady }: { ctx: Ctx; notice: string | n
     api.league('public').then(setInfo).catch(() => setFailed(true));
   };
   useEffect(loadInfo, []);
+  useEffect(() => {
+    if (!failed) return;
+    const t = setTimeout(loadInfo, 8000); // keep trying by itself
+    return () => clearTimeout(t);
+  }, [failed]);
   const join = async (personId: string | null) => {
     if (!info) return;
     await ctx.setJoined([...ctx.joined.filter((j) => j.code !== 'public'), { code: 'public', info, personId, asked: true }]);

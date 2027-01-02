@@ -22,30 +22,63 @@ function Move({ row }: { row: BoardRow }) {
   return <td class="mv same" title="Same place as this time yesterday">–</td>;
 }
 
+// The last table seen, per league and period, so there is always something to show. Public counts only, kept in this browser.
+const LAST = 'fl.last';
+type Kept = Record<string, { at: number; board: BoardResponse }>;
+function keptBoards(): Kept {
+  try {
+    return JSON.parse(localStorage.getItem(LAST) || '{}') || {};
+  } catch {
+    return {};
+  }
+}
+function keepBoard(key: string, board: BoardResponse) {
+  try {
+    const all = { ...keptBoards(), [key]: { at: Date.now(), board } };
+    const newest = Object.entries(all).sort((a, b) => b[1].at - a[1].at).slice(0, 8);
+    localStorage.setItem(LAST, JSON.stringify(Object.fromEntries(newest)));
+  } catch {
+    /* no room, or storage is off: only the safety copy is lost */
+  }
+}
+
+const RETRY_AFTER = [3, 10, 30]; // seconds; after that the page's own every-minute refresh carries on
+
 export function useBoard(ctx: Ctx, league: League | undefined, period: Period, retry = 0) {
   const [got, setGot] = useState<{ key: string; leagueKey: string; board: BoardResponse } | null>(null);
   const [loading, setLoading] = useState(true);
   const [failed, setFailed] = useState(false);
+  const [attempt, setAttempt] = useState(0);
   const ids = league?.ids.join(',') ?? '';
   const key = `${league?.key}|${ids}|${period}|${ctx.prefs.weekStart}`;
   useEffect(() => {
     if (!league || !league.ids.length) return setLoading(false);
     let alive = true;
+    let timer = 0;
     setLoading(true);
-    setFailed(false);
+    const keepKey = `${league.key}|${period}|${ctx.prefs.weekStart}`;
     api
       .board(league.ids, period, ctx.prefs.weekStart)
       .then((b) => {
         if (!alive) return;
         setGot({ key, leagueKey: league.key, board: b });
         setFailed(false);
+        setAttempt(0);
+        keepBoard(keepKey, b);
       })
-      .catch(() => alive && setFailed(true))
+      .catch(() => {
+        if (!alive) return;
+        setFailed(true);
+        const last = keptBoards()[keepKey];
+        if (last) setGot((cur) => (cur?.key === key ? cur : { key, leagueKey: league.key, board: last.board }));
+        if (attempt < RETRY_AFTER.length) timer = window.setTimeout(() => alive && setAttempt(attempt + 1), RETRY_AFTER[attempt] * 1000);
+      })
       .finally(() => alive && setLoading(false));
     return () => {
       alive = false;
+      clearTimeout(timer);
     };
-  }, [key, ctx.tick, retry]);
+  }, [key, ctx.tick, retry, attempt]);
   // While a new table loads, keep showing the previous one (dimmed) so the page doesn't jump.
   // The page reads labels from the table actually shown, so nothing is mislabelled.
   const fresh = !!got && got.key === key;
@@ -222,9 +255,9 @@ export function BoardPage({ ctx }: { ctx: Ctx }) {
       )}
       {failed && (
         <div class="err">
-          {board ? "Couldn't refresh the table, showing the last counts." : "Couldn't load the table."}{' '}
+          {board ? "Couldn't refresh the table, showing the last counts. Trying again by itself." : "Couldn't load the table. Trying again by itself."}{' '}
           <button class="linkish" onClick={() => setRetry((n) => n + 1)}>
-            Try again
+            Try now
           </button>
         </div>
       )}
