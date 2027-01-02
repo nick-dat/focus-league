@@ -6,7 +6,7 @@ import type { Ctx, League } from '../main';
 import { shortName } from '../prefs';
 import { PERIOD_TAB, PERIOD_WORD, ordinal, plural, timeAgo } from '../util';
 
-const PERIODS: Period[] = ['today', 'week', 'month', 'all'];
+const PERIODS: Period[] = ['today', 'week', 'month', 'year', 'all'];
 
 const TIE_TEXT = {
   first: 'Same count: the person above got there earlier, by their own clock.',
@@ -328,7 +328,7 @@ export function BoardPage({ ctx }: { ctx: Ctx }) {
                   <tr class="detail">
                     <td colSpan={5}>
                       <div class="detail-grid">
-                        {(['today', 'week', 'month', 'all'] as Period[]).map((p) => (
+                        {PERIODS.map((p) => (
                           <div class={p === sp ? 'cur' : ''}>
                             <span class="k">{p === 'all' ? 'All time' : p === 'today' ? 'Today' : `This ${p}`}</span>
                             <span class="v">{r.counts[p] == null ? '–' : r.counts[p]!.toLocaleString()}</span>
@@ -384,7 +384,7 @@ export function BoardPage({ ctx }: { ctx: Ctx }) {
           <div class="note">
             Nobody shares a place. With the same number of sessions, the person who <b>got there first</b> ranks
             higher, counted from their own midnight so no time zone has a head start. If that's equal,
-            whoever has <b>more in the longer period</b> (today → week → month → all time) goes first. If even that is equal, a{' '}
+            whoever has <b>more in the longer period</b> (today → week → month → year → all time) goes first. If even that is equal, a{' '}
             <b>coin flip</b> decides, and it changes every day. People with no sessions in the period aren't ranked. Rows marked{' '}
             <span class="tie">=</span> were tied.
           </div>

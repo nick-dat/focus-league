@@ -4,7 +4,7 @@
  * [startMs, durationMin, completed(0|1), joinDelaySec|null, partnerId|null, title|null, requestedMs|null] */
 export type SessionRow = [number, number, 0 | 1, number | null, string | null, string | null, number | null];
 
-export type Period = 'today' | 'week' | 'month' | 'all';
+export type Period = 'today' | 'week' | 'month' | 'year' | 'all';
 
 /** Why a row sits below the row above it when both have the same count. */
 export type TieReason = 'first' | 'longer' | 'coin';
@@ -18,7 +18,7 @@ export interface BoardRow {
   today: number | null; // sessions since local midnight, null if unknown
   partial: boolean; // tracking started after the period began
   tie: TieReason | null;
-  counts: { today: number | null; week: number | null; month: number | null; all: number }; // every period at once
+  counts: { today: number | null; week: number | null; month: number | null; year: number | null; all: number }; // every period at once
 }
 
 export interface BoardResponse {

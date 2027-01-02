@@ -15,5 +15,5 @@ export function ordinal(n: number): string {
 
 export const plural = (n: number, word: string) => `${n.toLocaleString()} ${word}${n === 1 ? '' : 's'}`;
 
-export const PERIOD_WORD = { today: 'today', week: 'this week', month: 'this month', all: 'all time' } as const;
-export const PERIOD_TAB = { today: 'Today', week: 'Week', month: 'Month', all: 'All time' } as const;
+export const PERIOD_WORD = { today: 'today', week: 'this week', month: 'this month', year: 'this year', all: 'all time' } as const;
+export const PERIOD_TAB = { today: 'Today', week: 'Week', month: 'Month', year: 'Year', all: 'All time' } as const;

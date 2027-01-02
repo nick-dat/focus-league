@@ -7,11 +7,13 @@ export function GuestMePage({ ctx }: { ctx: Ctx }) {
   const league = ctx.leagues.find((l) => l.key === ctx.guest?.code) ?? ctx.leagues[0];
   const week = useBoard(ctx, league, 'week').board;
   const month = useBoard(ctx, league, 'month').board;
+  const year = useBoard(ctx, league, 'year').board;
   const all = useBoard(ctx, league, 'all').board;
   const meId = league?.meId;
   const mine = (b: BoardResponse | null) => b?.rows.find((r) => r.id === meId);
   const w = mine(week);
   const m = mine(month);
+  const y = mine(year);
   const a = mine(all);
   const place = (r: ReturnType<typeof mine>, b: BoardResponse | null) =>
     r?.rank != null ? `place ${r.rank} of ${b!.rows.filter((x) => x.rank != null).length}` : 'not ranked yet';
@@ -26,7 +28,7 @@ export function GuestMePage({ ctx }: { ctx: Ctx }) {
         </p>
       )}
       {meId && (
-        <div class="figures" style={{ marginTop: 18 }}>
+        <div class="figures five" style={{ marginTop: 18 }}>
           <div>
             <div class="label">Today</div>
             <div class="n">{w?.today ?? '–'}</div>
@@ -41,6 +43,11 @@ export function GuestMePage({ ctx }: { ctx: Ctx }) {
             <div class="label">This month</div>
             <div class="n">{m?.value ?? '–'}</div>
             <div class="d">{place(m, month)}</div>
+          </div>
+          <div>
+            <div class="label">This year</div>
+            <div class="n">{y?.value.toLocaleString() ?? '–'}</div>
+            <div class="d">{place(y, year)}</div>
           </div>
           <div>
             <div class="label">All time</div>

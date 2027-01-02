@@ -4,7 +4,7 @@
 // hour-old counts, and sessions get credited long after they ended.
 import { Env, MIN, setMeta } from './env';
 import { FocusmateError, getUser } from './focusmate';
-import { validTz } from '../../shared/time';
+import { newYearWindow, validTz } from '../../shared/time';
 import { Change, Table, applyChange, changeStatements } from './table';
 
 const HOT_WINDOW = 20 * MIN; // viewed in the last 20 min (last_requested is written at most every 10 min)
@@ -169,6 +169,7 @@ export async function maintain(env: Env, now: number): Promise<string[]> {
   const DAY = 1440 * MIN;
   const today = new Date(now).toISOString().slice(0, 10);
   const cut = now - 40 * DAY;
+  const [nyFrom, nyTo] = newYearWindow(now);
   // Invite links nobody opened for 90 days expire (the site owner's own link is kept).
   await env.DB.batch([
     env.DB.prepare(`DELETE FROM invites WHERE manage_hash != '-' AND last_used < ?`).bind(now - 90 * DAY),
@@ -198,10 +199,12 @@ export async function maintain(env: Env, now: number): Promise<string[]> {
     env.DB.prepare(`DELETE FROM results WHERE person_id IN (SELECT value FROM json_each(?))`).bind(ids),
     env.DB.prepare(`DELETE FROM milestones WHERE person_id IN (SELECT value FROM json_each(?))`).bind(ids),
     env.DB.prepare(`DELETE FROM people WHERE id IN (SELECT value FROM json_each(?))`).bind(ids),
-    // Snapshots older than 40 days are only needed as each person's last known count before that point.
+    // Of counts older than 40 days, only each person's last one is needed, plus those the year's total starts from.
     env.DB.prepare(
-      `DELETE FROM snapshots WHERE ts < ?1 AND ts < (SELECT MAX(s2.ts) FROM snapshots s2 WHERE s2.person_id = snapshots.person_id AND s2.ts < ?1)`,
-    ).bind(cut),
+      `DELETE FROM snapshots WHERE ts < ?1 AND ts < (SELECT MAX(s2.ts) FROM snapshots s2 WHERE s2.person_id = snapshots.person_id AND s2.ts < ?1)
+         AND ts NOT BETWEEN ?2 AND ?3
+         AND ts != COALESCE((SELECT MAX(s3.ts) FROM snapshots s3 WHERE s3.person_id = snapshots.person_id AND s3.ts < ?2), -1)`,
+    ).bind(cut, nyFrom, nyTo),
     env.DB.prepare(`DELETE FROM owner_tokens WHERE expires_at < ?`).bind(now),
     env.DB.prepare(`DELETE FROM admit_log WHERE k < ?`).bind(String(Math.floor(now / (60 * MIN)) - 2)),
     // Invite-link limits are keyed 'inv|day|hash' (which sorts after the numeric keys above): drop past days.

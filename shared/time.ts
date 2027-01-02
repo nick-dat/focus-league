@@ -109,6 +109,13 @@ export function daysBetween(a: string, b: string): number {
 
 export const DAY = 86400000;
 
+/** Counts from around New Year are kept all year, because every year's total is measured from them. Every time zone's
+ * 1 January begins within this window. (Two days late on purpose: the old year isn't over everywhere at once.) */
+export function newYearWindow(now: number): [number, number] {
+  const y = Date.UTC(new Date(now - 2 * DAY).getUTCFullYear(), 0, 1);
+  return [y - 15 * 3600_000, y + 15 * 3600_000];
+}
+
 export function validTz(tz: unknown): tz is string {
   if (typeof tz !== 'string' || !tz || tz.length > 64) return false;
   try {

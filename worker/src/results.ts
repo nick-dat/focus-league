@@ -29,7 +29,8 @@ const SQL = `
     (SELECT s.ts FROM snapshots s WHERE s.person_id = p.id AND s.ts < z.b ORDER BY s.ts DESC LIMIT 1) AS reached
   FROM z CROSS JOIN people p ON p.id = z.id WHERE p.status = 'ok' AND p.id NOT IN (SELECT person_id FROM hidden)`;
 
-export async function recordResults(env: Env, now: number, maxJobs = 6): Promise<void> {
+/** Returns how many periods were dealt with. */
+export async function recordResults(env: Env, now: number, maxJobs = 6): Promise<number> {
   const leagues = (
     await env.DB.prepare(
       `SELECT code_hash, ids, week_start FROM invites WHERE is_public = 1 OR last_used > ? ORDER BY is_public DESC, last_used DESC LIMIT 30`,
@@ -47,7 +48,7 @@ export async function recordResults(env: Env, now: number, maxJobs = 6): Promise
     const zones = [...new Set(members.map((m) => m.tz))];
     if (!zones.length) continue;
     for (const p of PERIODS) {
-      if (jobs >= maxJobs) return;
+      if (jobs >= maxJobs) return jobs;
       // The last period that is over in every member's zone: the one before the earliest "current" one.
       const pkey = shiftSpan(p, zones.map((z) => spanKey(p, now, z, L.week_start)).sort()[0], -1);
       const mk = `res|${L.code_hash.slice(0, 16)}|${p}`;
@@ -79,4 +80,5 @@ export async function recordResults(env: Env, now: number, maxJobs = 6): Promise
       ]);
     }
   }
+  return jobs;
 }

@@ -11,6 +11,7 @@ import { getBoard } from './leaderboard';
 import { ownerId, syncOwnerFavorites, watchOwner } from './owner';
 import { keepSeen, maintain, newRun, refreshOffline, refreshPeople, refreshPerson } from './people';
 import { recordResults } from './results';
+import { copiedHistory, deliverMessages, holdMessage, messageStatement, saveHistory } from './fallback';
 import { Table, buildTable, catchUp, currentTable, forgetPeople, loadMain, readTable, rebuildNow, saveUnsaved, writeTable } from './table';
 import { validTz } from '../../shared/time';
 
@@ -21,7 +22,7 @@ const OWNER_COOKIE = '__Host-flo';
 const YEAR = 365 * 1440 * MIN;
 const ID_RE = /^[A-Za-z0-9-]{6,64}$/;
 const MAX_IDS = 400;
-const PERIODS: Period[] = ['today', 'week', 'month', 'all'];
+const PERIODS: Period[] = ['today', 'week', 'month', 'year', 'all'];
 const ownerCookieOpts = { httpOnly: true, secure: true, sameSite: 'Strict' as const, path: '/', maxAge: 365 * 86400 };
 
 // ---------- global middleware ----------
@@ -224,28 +225,44 @@ app.post('/api/history', rateLimit('RL_GUEST'), async (c) => {
   const hk = `${b.league}|${b.id}`;
   const known = histories.get(hk);
   if (known && Date.now() < known.until) return c.json(known.value);
+  let value: unknown;
+  try {
+    value = await readHistory(c.env, b.league, b.id);
+  } catch (e) {
+    // The database is unavailable: titles on the main table and milestones come from their copy.
+    console.error('history', e instanceof Error ? e.name : 'error');
+    const main = b.league === 'public' || (b.league !== 'none' && (await sha256(b.league)) === (await currentTable(c.env)).mainLink);
+    if (!main && b.league !== 'none') return c.json({ error: 'unavailable' }, 503);
+    return c.json(await copiedHistory(c.env, b.id, main));
+  }
+  if (histories.size >= 500) histories.clear();
+  histories.set(hk, { until: Date.now() + 20 * MIN, value });
+  return c.json(value);
+});
+
+async function readHistory(env: Env, code: string, id: string) {
   const league =
-    b.league === 'public'
-      ? (await c.env.DB.prepare('SELECT code_hash FROM invites WHERE is_public = 1 LIMIT 1').first<{ code_hash: string }>())?.code_hash
-      : (await c.env.DB.prepare('SELECT code_hash FROM invites WHERE code_hash = ?').bind(await sha256(b.league)).first<{ code_hash: string }>())?.code_hash;
+    code === 'public'
+      ? (await env.DB.prepare('SELECT code_hash FROM invites WHERE is_public = 1 LIMIT 1').first<{ code_hash: string }>())?.code_hash
+      : (await env.DB.prepare('SELECT code_hash FROM invites WHERE code_hash = ?').bind(await sha256(code)).first<{ code_hash: string }>())?.code_hash;
   const results = league
     ? (
-        await c.env.DB.prepare('SELECT period, pkey, place, value, field FROM results WHERE person_id = ? AND league = ? ORDER BY pkey DESC LIMIT 400')
-          .bind(b.id, league)
+        await env.DB.prepare('SELECT period, pkey, place, value, field FROM results WHERE person_id = ? AND league = ? ORDER BY pkey DESC LIMIT 400')
+          .bind(id, league)
           .all<HistoryRow>()
       ).results
     : [];
-  const milestones = (await c.env.DB.prepare('SELECT n, ts FROM milestones WHERE person_id = ? ORDER BY n').bind(b.id).all<{ n: number; ts: number }>()).results;
-  if (histories.size >= 500) histories.clear();
-  histories.set(hk, { until: Date.now() + 20 * MIN, value: { results, milestones } });
-  return c.json({ results, milestones });
-});
+  const milestones = (await env.DB.prepare('SELECT n, ts FROM milestones WHERE person_id = ? ORDER BY n').bind(id).all<{ n: number; ts: number }>()).results;
+  return { results, milestones };
+}
 
 // ---------- invites (opt-in, the only stored person→list link) ----------
 
 app.post('/api/league', rateLimit('RL_GUEST'), async (c) => {
   const { code } = await body<{ code: unknown }>(c);
   if (typeof code !== 'string' || code.length < 10 || code.length > 64) return c.json({ error: 'invalid_link' }, 404);
+  const t = await currentTable(c.env).catch(() => null);
+  if (t?.main && (await sha256(code)) === t.mainLink) return c.json(t.main); // the main table's own link needs no database
   const row = await c.env.DB.prepare('SELECT owner_id, owner_name, ids FROM invites WHERE code_hash = ?')
     .bind(await sha256(code))
     .first<{ owner_id: string; owner_name: string; ids: string }>();
@@ -360,11 +377,15 @@ app.post('/api/contact', rateLimit('RL_AUTH'), async (c) => {
   const reply = typeof b.replyTo === 'string' ? b.replyTo.replace(/[\u0000-\u001f]/g, '').trim().slice(0, 200) : '';
   const person = typeof b.personId === 'string' && ID_RE.test(b.personId) ? b.personId : null;
   if (!kind || (!text && kind !== 'remove')) return c.json({ error: 'bad_request' }, 400);
-  const n = await c.env.DB.prepare('SELECT COUNT(*) AS n FROM messages').first<{ n: number }>();
-  if ((n?.n ?? 0) >= 2000) return c.json({ error: 'The inbox is full right now. Please try again later.' }, 503);
-  await c.env.DB.prepare('INSERT INTO messages (kind, body, reply_to, person_id, created_at) VALUES (?, ?, ?, ?, ?)')
-    .bind(kind, text, reply || null, person, Date.now())
-    .run();
+  const m = { kind, text, reply: reply || null, person, at: Date.now() };
+  const full = () => c.json({ error: 'The inbox is full right now. Please try again later.' }, 503);
+  try {
+    const n = await c.env.DB.prepare('SELECT COUNT(*) AS n FROM messages').first<{ n: number }>();
+    if ((n?.n ?? 0) >= 2000) return full();
+    await messageStatement(c.env, m).run();
+  } catch {
+    if (!(await holdMessage(c.env, m))) return full(); // the database is unavailable: delivered when it's back
+  }
   return c.json({ ok: true });
 });
 
@@ -491,6 +512,7 @@ app.post('/api/owner/hide', ownerOnly, async (c) => {
   forgetPeople();
   histories.clear();
   await rebuildNow(c.env);
+  await saveHistory(c.env);
   return c.json({ ok: true });
 });
 
@@ -563,10 +585,11 @@ async function runCron(env: Env, scheduledTime: number) {
       });
     if (minute % 60 === 11)
       await job('main', async () => {
-        t!.main = await loadMain(env);
+        Object.assign(t!, await loadMain(env));
         changed = true;
       });
-    if (minute % 15 === 3) await job('results', () => recordResults(env, now));
+    if (minute % 15 === 3) await job('results', async () => void ((await recordResults(env, now)) && (await saveHistory(env))));
+    if (minute % 60 === 9) await job('messages', () => deliverMessages(env));
     if (minute % 360 === 7) await job('rebuild', async () => void (t = await buildTable(env, now, t)));
     else if (run.saved || run.gone || run.swept || changed) await job('catch up', () => catchUp(env, t!, now));
   }

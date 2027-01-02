@@ -59,7 +59,7 @@ export function PrivacyPage() {
       <ul>
         <li>
           <b>What:</b> the Focusmate user ID, public display name, time zone and lifetime session count of each person on, or requested for, a table;
-          the times at which that count changed (to within about five minutes); and figures derived from it: daily, weekly and monthly counts,
+          the times at which that count changed (to within about five minutes); and figures derived from it: daily, weekly, monthly and yearly counts,
           the final places of shared leagues after each day, week and month, and the dates on which session milestones were reached.
         </li>
         <li>
@@ -79,7 +79,7 @@ export function PrivacyPage() {
         <li>
           <b>Legal basis:</b> our legitimate interest, and that of the members who use the tables, in running a free community leaderboard
           (Article 6(1)(f) GDPR). The information is limited to a display name, a time zone and a session count that Focusmate makes available to its
-          members through its API. We show the name and count, and daily, weekly and monthly figures derived from it, to anyone who opens a table. It contains
+          members through its API. We show the name and count, and daily, weekly, monthly and yearly figures derived from it, to anyone who opens a table. It contains
           no sensitive data and no session content, is not used for advertising, profiling or automated decisions, and anyone can object and
           be removed at any time (section 8).
         </li>
@@ -153,7 +153,7 @@ export function PrivacyPage() {
       <h2>5. Who receives data</h2>
       <ul>
         <li>
-          <b>Cloudflare, Inc.</b> hosts the website, its database and a ready-made copy of the tables, and acts as our processor. Cloudflare processes data in the United States
+          <b>Cloudflare, Inc.</b> hosts the website, its database and a ready-made copy of the tables and their recorded results, and acts as our processor. Cloudflare processes data in the United States
           and other countries under its Data Processing Addendum (cloudflare.com/dpa), which includes the European Commission's Standard
           Contractual Clauses.
         </li>
@@ -183,7 +183,7 @@ export function PrivacyPage() {
           </tr>
           <tr>
             <td>Detailed counts over time</td>
-            <td>40 days; after that only one earlier count is kept per person</td>
+            <td>40 days; after that only one earlier count is kept per person, and those around 1 January, from which the year's total is counted</td>
           </tr>
           <tr>
             <td>Invite links</td>

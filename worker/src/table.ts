@@ -3,7 +3,7 @@
 // while the database is unavailable (for example when its daily allowance is used up).
 // It holds only what the database holds about people on tables (see the privacy policy), never who viewed which list.
 import type { LeagueInfo } from '../../shared/types';
-import { DAY } from '../../shared/time';
+import { DAY, newYearWindow } from '../../shared/time';
 import { crossed } from '../../shared/achievements';
 import { Env, MIN, getMeta } from './env';
 
@@ -24,6 +24,7 @@ export interface Table {
   at: number; // changes saved in the database up to here are included
   sweep: number | null; // last time everyone on the main table was checked
   main: LeagueInfo | null;
+  mainLink?: string | null; // one-way hash of the main table's invite code, so its link opens without the database
   people: Record<string, Person>;
   unsaved: Change[]; // seen while the database was unavailable, still to be written to it
   db: boolean; // did the database work on the last run?
@@ -45,9 +46,17 @@ function within<T>(ms: number, p: Promise<T>): Promise<T> {
 // ---------- reading people from the database ----------
 
 function trim(p: Person, now: number) {
-  let i = 0; // the last count before the cut stays: it is the starting point of a period
-  while (i + 2 < p.s.length && p.s[i + 2] < now - KEEP) i += 2;
-  if (i) p.s = p.s.slice(i);
+  const s = p.s;
+  const cut = now - KEEP;
+  if (!(s.length > 2 && s[2] < cut)) return;
+  const [nyFrom, nyTo] = newYearWindow(now);
+  // The last count before the cut stays (periods start from it), and so do those this year's total starts from.
+  const out: number[] = [];
+  for (let i = 0; i < s.length; i += 2) {
+    const last = (at: number) => s[i] < at && !(s[i + 2] < at);
+    if (s[i] >= cut || last(cut) || last(nyFrom) || (s[i] >= nyFrom && s[i] <= nyTo)) out.push(s[i], s[i + 1]);
+  }
+  p.s = out;
 }
 
 /** Load people with their recent counts from the database. */
@@ -71,21 +80,25 @@ export async function loadPeople(env: Env, ids: string[], now: number): Promise<
   return out;
 }
 
-export async function loadMain(env: Env): Promise<LeagueInfo | null> {
-  const row = await env.DB.prepare('SELECT owner_id, owner_name, ids FROM invites WHERE is_public = 1 LIMIT 1').first<{
+export async function loadMain(env: Env): Promise<Pick<Table, 'main' | 'mainLink'>> {
+  const row = await env.DB.prepare('SELECT code_hash, owner_id, owner_name, ids FROM invites WHERE is_public = 1 LIMIT 1').first<{
+    code_hash: string;
     owner_id: string;
     owner_name: string;
     ids: string;
   }>();
-  if (!row) return null;
+  if (!row) return { main: null, mainLink: null };
   // People removed at their request are left out entirely.
   const hidden = new Set((await env.DB.prepare('SELECT person_id AS id FROM hidden').all<{ id: string }>()).results.map((r) => r.id));
-  return { ownerId: row.owner_id, ownerName: row.owner_name, ids: (JSON.parse(row.ids) as string[]).filter((x) => !hidden.has(x)) };
+  return {
+    main: { ownerId: row.owner_id, ownerName: row.owner_name, ids: (JSON.parse(row.ids) as string[]).filter((x) => !hidden.has(x)) },
+    mainLink: row.code_hash,
+  };
 }
 
 /** Build the whole copy from the database. */
 export async function buildTable(env: Env, now: number, old: Table | null = null): Promise<Table> {
-  const main = await loadMain(env);
+  const { main, mainLink } = await loadMain(env);
   const recent = (
     await env.DB.prepare(`SELECT id FROM people WHERE status = 'ok' ORDER BY last_requested DESC LIMIT ?`).bind(MAX_PEOPLE).all<{ id: string }>()
   ).results.map((r) => r.id);
@@ -96,6 +109,7 @@ export async function buildTable(env: Env, now: number, old: Table | null = null
     at: now,
     sweep: Math.max(Number(sweep) || 0, old?.sweep ?? 0) || null,
     main,
+    mainLink,
     people: await loadPeople(env, ids, now),
     unsaved: old?.unsaved ?? [],
     db: true,

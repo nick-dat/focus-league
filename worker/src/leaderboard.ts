@@ -74,7 +74,7 @@ function startsIn(tz: string, weekStart: number, now: number): Starts {
   const hit = startsCache.get(k);
   if (hit && now < hit.until) return hit.starts;
   const at = (span: 'day' | 'week' | 'month') => spanStart(spanKey(span, now, tz, weekStart), tz);
-  const starts = { today: at('day'), week: at('week'), month: at('month'), all: 0 };
+  const starts = { today: at('day'), week: at('week'), month: at('month'), year: spanStart(`${dayKey(now, tz).slice(0, 4)}-01-01`, tz), all: 0 };
   const quarter = 15 * 60 * 1000; // every zone's midnight falls on a quarter hour
   startsCache.set(k, { until: (Math.floor(now / quarter) + 1) * quarter, starts });
   return starts;
@@ -106,6 +106,7 @@ export function rankBoard(people: Map<string, Person>, q: BoardQuery, now: numbe
       b_today: countAt(p.s, eff(tz, 'today')),
       b_week: countAt(p.s, eff(tz, 'week')),
       b_month: countAt(p.s, eff(tz, 'month')),
+      b_year: countAt(p.s, eff(tz, 'year')),
       prev_total: countAt(p.s, now - DAY),
     };
   });
@@ -118,10 +119,10 @@ export function rankBoard(people: Map<string, Person>, q: BoardQuery, now: numbe
   };
   const per = known.map((r) => ({
     r,
-    v: { today: since(r, r.b_today), week: since(r, r.b_week), month: since(r, r.b_month), all: r.total } as Record<Period, number | null>,
+    v: { today: since(r, r.b_today), week: since(r, r.b_week), month: since(r, r.b_month), year: since(r, r.b_year), all: r.total } as Record<Period, number | null>,
   }));
   const val = (x: (typeof per)[number], p: Period) => x.v[p] ?? 0;
-  const longerOf: Record<Period, Period | null> = { today: 'week', week: 'month', month: 'all', all: null };
+  const longerOf: Record<Period, Period | null> = { today: 'week', week: 'month', month: 'year', year: 'all', all: null };
   const salt = `${q.period}|${dayKey(now, 'UTC')}`;
   const ranks = rankEntries(
     per.map((x) => ({
@@ -140,7 +141,7 @@ export function rankBoard(people: Map<string, Person>, q: BoardQuery, now: numbe
   if (q.period === 'all' || now - DAY >= pStart) {
     prevRanks = rankEntries(
       per.map((x) => {
-        const b = q.period === 'all' ? 0 : q.period === 'week' ? x.r.b_week : q.period === 'month' ? x.r.b_month : x.r.b_today;
+        const b = q.period === 'all' ? 0 : q.period === 'week' ? x.r.b_week : q.period === 'month' ? x.r.b_month : q.period === 'year' ? x.r.b_year : x.r.b_today;
         const pt = x.r.prev_total;
         return { id: x.r.id, v: pt == null || b == null ? 0 : Math.max(0, pt - b), reached: null, longer: 0 };
       }),
@@ -159,7 +160,7 @@ export function rankBoard(people: Map<string, Person>, q: BoardQuery, now: numbe
       today: x.v.today,
       partial: q.period !== 'all' && (x.r.first_ts ?? now) > eff(x.r.tz, q.period) + 1,
       tie: rk?.tie ?? null,
-      counts: { today: x.v.today, week: x.v.week, month: x.v.month, all: x.v.all ?? 0 },
+      counts: { today: x.v.today, week: x.v.week, month: x.v.month, year: x.v.year, all: x.v.all ?? 0 },
     };
   });
   rows.sort((a, b) => (a.rank ?? 1e9) - (b.rank ?? 1e9) || b.value - a.value || a.name.localeCompare(b.name));

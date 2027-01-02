@@ -127,7 +127,7 @@ export function Landing({ ctx, notice, onReady }: { ctx: Ctx; notice: string | n
         <div class="label">Free · no sign-up · made by a volunteer</div>
         <h1 class="display">Race your Focusmate friends.</h1>
         <p class="lede">
-          A live leaderboard for Focusmate sessions: today, this week, this month and all time. Win days and weeks, collect achievements, and
+          A live leaderboard for Focusmate sessions: today, this week, this month, this year and all time. Win days and weeks, collect achievements, and
           see how close you are to the person above you.
         </p>
 
